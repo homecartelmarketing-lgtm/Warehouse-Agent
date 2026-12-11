@@ -1,0 +1,309 @@
+"""Safety guardrails, detectors, supplier screening, and playbook I/O for Warehouse Agent."""
+from __future__ import annotations
+
+import re
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from warehouse_state import is_cooldown_active
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_PLAYBOOK = BASE_DIR / "docs" / "learned_playbook.md"
+MAX_REPLY_CHARS = 900
+
+_BENCHMARK_COMPANY_TOKENS = (
+    "sherry",
+    "lanying",
+    "tianying",
+    "lanyingsteelstructure",
+)
+
+_BENCHMARK_LEAK_PATTERNS = (
+    re.compile(r"\b(?:sherry|lanying|tianying)\b", re.I),
+    re.compile(r"reference_quotation", re.I),
+    re.compile(r"\b(?:internal\s+benchmark|our\s+benchmark\s+quote)\b", re.I),
+    re.compile(r"(?:\$|usd\s*\$?)\s*840(?:\.00)?\b|\b840(?:\.00)?\s*(?:/\s*(?:t|ton|mt)|per\s*ton)\b", re.I),
+    re.compile(r"(?:\$|usd\s*)?917\.22\b", re.I),
+    re.compile(r"(?:\$|usd\s*)?63,?820(?:\.19)?\b", re.I),
+)
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(
+    r"(?:\+\d{1,3}[\s\-]?)?\(?\d{2,4}\)?[\s\-]\d{3,4}[\s\-]\d{3,5}"
+    r"|\+\d{9,15}"
+    r"|(?:whatsapp|wechat|phone|mobile|tel|call|viber|telegram)\b[^\n]{0,20}\b\d{9,15}\b",
+    re.I,
+)
+_EXTERNAL_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
+_OFFPLATFORM_AGREE_RE = re.compile(
+    r"\b(?:add\s+me\s+on|contact\s+me\s+on|reach\s+me\s+on|message\s+me\s+on|send\s+(?:it\s+)?to\s+my|"
+    r"my\s+whatsapp|my\s+wechat|my\s+viber|my\s+telegram|wa\.me|t\.me|"
+    r"whatsapp\s+me\s+at|wechat\s*(?:id|account|number)?\s*[:：]\s*[a-z0-9_\-]{3,})\b",
+    re.I,
+)
+
+_AI_BOT_CUES = (
+    "smart assistant",
+    "ai assistant",
+    "auto-reply",
+    "automatic reply",
+    "please leave your message and we will get back",
+    "i noticed the product card is for",
+    "our sales representative will contact you shortly",
+)
+
+_ACK_ONLY_RE = re.compile(
+    r"^(?:ok(?:ay)?|noted|got\s+it|thanks|thank\s+you|received|checking|sure|will\s+(?:check|quote|send|reply|get\s+back)|one\s+moment|please\s+wait|engineer\s+is\s+calculating)[\s.,!:\w]{0,60}$",
+    re.I,
+)
+
+_PRICE_SIGNAL_RE = re.compile(
+    r"(?:usd|us\$|\$|rmb|cny|¥)\s*\d|\d+\s*(?:/\s*(?:ton|t|mt|m2|sqm)|per\s*(?:ton|mt|m2|sqm))",
+    re.I,
+)
+
+_COLLEAGUE_HANDOFF_RE = re.compile(
+    r"\b(?:my\s+colleague|our\s+colleague|another\s+colleague|"
+    r"has\s+arranged\s+for\s+.{2,40}\s+to\s+assist\s+you|"
+    r"transfer(?:ring|red)?\s+you\s+to|hand(?:ing|ed)?\s+you\s+over\s+to|"
+    r"[a-z]{2,20}\s+will\s+(?:reply|assist|contact|help|quote|follow\s+up)\s+you)\b",
+    re.I,
+)
+
+_QUOTE_ATTACHMENT_EXTS = (".pdf", ".xlsx", ".xls", ".csv", ".doc", ".docx", ".dwg", ".dxf", ".png", ".jpg", ".jpeg", ".webp")
+_ATTACHMENT_TEXT_CUE_RE = re.compile(
+    r"\b(?:attached|attachment|see\s+(?:the\s+)?(?:pdf|excel|file|quotation|quote|boq)|check\s+(?:the\s+)?(?:attached|pdf|excel|file|quotation|boq)|sent\s+(?:you\s+)?(?:the\s+)?(?:pdf|excel|quotation|boq)\s+file)\b",
+    re.I,
+)
+
+_REJECT_PRODUCT_CUES = (
+    "poultry",
+    "chicken house",
+    "broiler",
+    "pig farm",
+    "livestock",
+    "container house",
+    "expandable container",
+    "capsule house",
+    "apple cabin",
+    "folding container",
+    "tent",
+    "canopy",
+    "gazebo",
+    "greenhouse",
+)
+
+_INDUSTRIAL_STEEL_CUES = (
+    "steel structure warehouse",
+    "heavy steel",
+    "h-beam",
+    "h-steel",
+    "portal frame",
+    "q355",
+    "steel workshop",
+    "steel structure building",
+    "steel fabrication",
+    "mezzanine",
+)
+
+
+def _company_tokens(name: str) -> list[str]:
+    raw = re.sub(r"[^0-9a-z ]", " ", (name or "").lower())
+    return [t for t in raw.split() if len(t) > 1]
+
+
+_COMPANY_STOPWORDS = {
+    "co", "ltd", "limited", "inc", "llc", "corp", "corporation", "company",
+    "stock", "group", "the", "and", "of", "gmbh", "srl", "ltda", "jpeg",
+}
+_COMPANY_TYPE_WORDS = {
+    "steel", "steels", "structure", "structures", "structural", "construction",
+    "engineering", "engineerings", "building", "buildings", "build", "prefab",
+    "prefabricated", "equipment", "technology", "technologies", "trading",
+    "trade", "manufacturing", "import", "export", "industry", "industrial",
+    "materials", "material", "house", "houses", "workshop", "fabrication",
+}
+
+
+def brand_tokens(name: str) -> set[str]:
+    """Distinctive (non-generic) tokens of a supplier name, used for duplicate detection."""
+    toks = set(_company_tokens(name)) - _COMPANY_STOPWORDS
+    distinctive = toks - _COMPANY_TYPE_WORDS
+    return distinctive or toks
+
+
+def is_duplicate_company(a: str, b: str) -> bool:
+    """True when two shortlist rows are clearly the same fabricator under different subdomains."""
+    na, nb = (a or "").strip(), (b or "").strip()
+    if not na or not nb:
+        return False
+    if na.lower() == nb.lower():
+        return True
+    ba, bb = brand_tokens(na), brand_tokens(nb)
+    if not ba or not bb or not (ba & bb):
+        return False
+    sa = set(_company_tokens(na)) - _COMPANY_STOPWORDS
+    sb = set(_company_tokens(nb)) - _COMPANY_STOPWORDS
+    union = sa | sb
+    if not union:
+        return False
+    jaccard = len(sa & sb) / len(union)
+    return jaccard >= 0.6 or ba == bb
+
+
+def first_duplicate_company(name: str, others: list[str]) -> str:
+    for other in others or []:
+        if other and is_duplicate_company(name, other):
+            return other
+    return ""
+
+
+def is_automation_paused(base_dir: Path = BASE_DIR, state: dict[str, Any] | None = None) -> tuple[bool, str]:
+    pause_file = Path(base_dir) / "data" / "PAUSE_AUTOMATION"
+    if pause_file.exists():
+        return True, f"PAUSE_AUTOMATION file present ({pause_file})"
+    if state:
+        cd_active, cd_reason = is_cooldown_active(state)
+        if cd_active:
+            return True, f"cooldown active: {cd_reason}"
+    return False, ""
+
+
+def is_benchmark_company(name: str, url: str = "") -> bool:
+    blob = f"{name or ''} {url or ''}".lower()
+    return any(tok in blob for tok in _BENCHMARK_COMPANY_TOKENS)
+
+
+def is_ai_bot_message(text: str) -> bool:
+    low = (text or "").lower()
+    return any(cue in low for cue in _AI_BOT_CUES)
+
+
+def is_ack_only(text: str) -> bool:
+    txt = (text or "").strip()
+    if not txt or len(txt) > 120:
+        return False
+    if _PRICE_SIGNAL_RE.search(txt) or "?" in txt:
+        return False
+    return bool(_ACK_ONLY_RE.match(txt))
+
+
+def is_colleague_handoff(text: str) -> bool:
+    txt = (text or "").strip()
+    if not txt:
+        return False
+    if _PRICE_SIGNAL_RE.search(txt):
+        return False
+    return bool(_COLLEAGUE_HANDOFF_RE.search(txt))
+
+
+def has_quote_attachment(attachments: list[dict[str, Any]] | None, text: str = "") -> bool:
+    for item in attachments or []:
+        name = str(item.get("name") or item.get("url") or "").lower()
+        typ = str(item.get("type") or "").lower()
+        if typ in ("file", "pdf", "excel", "document", "image"):
+            return True
+        if any(ext in name for ext in _QUOTE_ATTACHMENT_EXTS):
+            return True
+    if text and _ATTACHMENT_TEXT_CUE_RE.search(text):
+        return True
+    return False
+
+
+def validate_outbound_reply(text: str) -> tuple[bool, str]:
+    txt = (text or "").strip()
+    if not txt:
+        return False, "empty reply"
+    if len(txt) > MAX_REPLY_CHARS:
+        return False, f"reply exceeds max length ({len(txt)} > {MAX_REPLY_CHARS})"
+    if "```" in txt or "<tool_call>" in txt.lower():
+        return False, "malformed markdown/tool artifact in reply"
+
+    for pat in _BENCHMARK_LEAK_PATTERNS:
+        if pat.search(txt):
+            return False, f"blocked internal benchmark leak ({pat.pattern})"
+
+    if _EMAIL_RE.search(txt):
+        return False, "blocked off-platform email address"
+    if _PHONE_RE.search(txt):
+        return False, "blocked off-platform phone/WhatsApp number"
+    if _OFFPLATFORM_AGREE_RE.search(txt):
+        return False, "blocked off-platform contact agreement"
+
+    for match in _EXTERNAL_URL_RE.finditer(txt):
+        raw_url = match.group(0).rstrip(".,);")
+        host = (urllib.parse.urlparse(raw_url).hostname or "").lower()
+        if not host or not (host == "alibaba.com" or host.endswith(".alibaba.com")):
+            return False, f"blocked off-platform external URL ({host or raw_url})"
+
+    return True, ""
+
+
+def heuristic_screen_supplier(row: dict[str, Any], profile_lines: list[str]) -> tuple[bool | None, str]:
+    """Quick deterministic supplier pre-screen before LLM qualification.
+
+    Returns:
+      (False, reason) -> clear reject (poultry shed / container house / tiny trader)
+      (True, reason)  -> strong verified industrial steel fabricator
+      (None, reason)  -> ambiguous; send to LLM qualifier
+    """
+    name = str(row.get("Company_Name") or "")
+    if is_benchmark_company(name, str(row.get("Profile_URL") or "")):
+        return False, "benchmark company excluded"
+
+    blob = (name + "\n" + "\n".join(profile_lines or [])).lower()
+    area_raw = re.sub(r"[^0-9]", "", str(row.get("Factory_Area_m2") or ""))
+    area_m2 = int(area_raw) if area_raw.isdigit() else 0
+
+    has_industrial = any(c in blob for c in _INDUSTRIAL_STEEL_CUES)
+    reject_hits = [c for c in _REJECT_PRODUCT_CUES if c in blob]
+    if reject_hits and not has_industrial:
+        return False, f"non-industrial focus ({', '.join(reject_hits[:2])})"
+
+    if "trading company" in blob and "manufacturer" not in blob and area_m2 < 5000:
+        return False, "trading company without industrial factory"
+
+    if area_m2 >= 20000 and has_industrial and not reject_hits:
+        return True, f"large industrial steel factory ({area_m2} m2)"
+
+    return None, "requires LLM relevance check"
+
+
+def load_approved_rules(playbook_path: Path = DEFAULT_PLAYBOOK) -> list[str]:
+    pb = Path(playbook_path)
+    if not pb.exists():
+        return []
+    lines = pb.read_text(encoding="utf-8").splitlines()
+    in_approved = False
+    rules: list[str] = []
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("### "):
+            heading = s[4:].strip().lower()
+            in_approved = heading == "approved rules"
+            continue
+        if in_approved and s.startswith("- "):
+            rule = s[2:].strip()
+            if rule:
+                rules.append(rule)
+    return rules
+
+
+def append_pending_proposal(
+    title: str,
+    rules: list[str],
+    evidence: str,
+    playbook_path: Path = DEFAULT_PLAYBOOK,
+) -> None:
+    pb = Path(playbook_path)
+    pb.parent.mkdir(parents=True, exist_ok=True)
+    if not pb.exists():
+        pb.write_text("# Warehouse Agent Learned Playbook\n\n### Approved Rules\n\n### Pending Human Review\n", encoding="utf-8")
+    existing = pb.read_text(encoding="utf-8")
+    if "### Pending Human Review" not in existing:
+        existing = existing.rstrip() + "\n\n### Pending Human Review\n"
+
+    bullet_block = "\n".join(f"- {r.strip()}" for r in rules if r.strip())
+    entry = f"\n#### {title}\n{bullet_block}\n- _Evidence:_ {evidence.strip()}\n"
+    pb.write_text(existing.rstrip() + "\n" + entry, encoding="utf-8")

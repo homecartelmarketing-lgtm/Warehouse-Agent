@@ -1,0 +1,25 @@
+# Python environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Secrets & local overrides (NEVER commit API keys)
+.env
+.env.local
+
+# Nested upstream Harness2 repo (auto-cloned by setup_new_pc.bat on new PCs)
+harness2/
+
+# Runtime state, logs, locks, and generated reports
+data/
+*.log
+*.tmp
+*.corrupt
+*.lock
+
+# Private internal benchmark quotations (NEVER commit to GitHub)
+assets/reference_quotation.pdf
+Quotation for *.pdf
+alibaba_sourcing_package.md

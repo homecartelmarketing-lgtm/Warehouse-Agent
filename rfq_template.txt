@@ -1,0 +1,38 @@
+Subject: RFQ - 18.5m x 64m Steel Structure Warehouse (10-12m Clear Height, 75 m/s Wind, FOB China)
+
+Hello Sales & Engineering Team,
+
+We are sourcing a prefabricated steel structure warehouse for a project in the Philippines and would like to request an itemized FOB China Port quotation based on the attached concept drawing and design criteria below.
+
+1. PROJECT SPECIFICATIONS
+- Building Dimensions: 18.5m (W) x 64.0m (L) = 1,184 m2 ground footprint
+- Clear Height: 10m - 12m (please quote 10m clear height as base, and indicate delta for 12m if applicable)
+- Design Wind Speed: 75 m/s (typhoon zone - critical requirement)
+- Snow Load: 0 kN/m2
+- Steel Grade: Main frame (columns/beams) Q355B welded H-steel; secondary members/bracing Q235B; roof purlins & wall girts galvanized Z/C section (please state zinc coating g/m2)
+- Surface Protection: Shot blasting Sa 2.5 + anti-rust primer >=60 um (please also note optional hot-dip galvanizing or coastal epoxy coating if available)
+- Optional Mezzanines (QUOTE SEPARATELY):
+  * Option A: One (1) steel mezzanine floor (300-500 m2, please specify assumed live load e.g. 3.5-5.0 kN/m2)
+  * Option B: Two (2) steel mezzanine floors (300-500 m2 each, total 600-1,000 m2)
+
+2. REQUIRED QUOTATION BREAKDOWN (FOB CHINA PORT)
+To compare quotes accurately, please provide an itemized Excel/PDF breakdown showing:
+A. Main Steel Frame (Q355B) - Estimated Weight (Tons) + Unit Price (USD/Ton) + Subtotal
+B. Secondary Steel / Bracing / Sag Rods (Q235B) - Weight (Tons) + Unit Price (USD/Ton) + Subtotal
+C. Roof Purlins & Wall Girts (Galvanized) - Weight (Tons) + Unit Price (USD/Ton) + Subtotal
+D. Fasteners & Accessories (Anchor bolts, high-strength bolts 10.9S, standard bolts/nuts)
+E. Optional Mezzanine Structure - Separate weight (Tons) & price for Option A and Option B (steel frame + steel decking)
+F. Optional Roof & Wall Cladding (SEPARATE section - please keep Steel Structure Only subtotal clearly separated)
+G. Container Loading, Inland Haulage, Customs & Port Charges - Estimated number of 40'HQ containers + optional lightweight steel skids for container unloading
+
+3. COMMERCIAL DETAILS
+- Delivery Term: FOB China Port (please state exact port: Qingdao / Tianjin / Dalian / Shanghai)
+- Production Lead Time (days after deposit & drawing approval)
+- Payment Terms & Quote Validity
+- Factory Certifications (ISO 9001, CE EN1090, AWS, etc.)
+- Communication Policy: Please reply and send your quotation strictly here via Alibaba Message Center (we keep all supplier communication and quotations on Alibaba only; we do not move to WhatsApp, WeChat, or external email).
+
+Please let us know if you need any clarification on the attached drawing. We are shortlisting 5-10 verified manufacturers this week and will move quickly with suppliers who provide clear, itemized tonnage and unit pricing.
+
+Best regards,
+Warehouse Procurement Team

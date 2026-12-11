@@ -1,17 +1,17 @@
 # Mga Nakuhang Suppliers — Warehouse Agent (Alibaba)
 
-Na-generate: 2026-12-11 13:22
+Na-generate: 2026-12-11 13:33
 
-Source of truth: `suppliers_shortlist.csv` (17 rows). Cycle log: `data/warehouse_live.log`. Last cycle: `data/drive_status.json`.
+Source of truth: `suppliers_shortlist.csv` (23 rows). Cycle log: `data/warehouse_live.log`. Last cycle: `data/drive_status.json`.
 
 ## Buod
 
-- Pending: 6
+- Pending: 4
 - Quoted (Ref Only): 1
-- Sent: 8
+- Sent: 11
 - Skipped (Duplicate of Sent): 1
-- Skipped (Unqualified): 1
-- Pinakabagong harvest: +6 bagong verified factory (query `steel structure warehouse`, stop `ok`) — naka-mark na **BAGO** sa table
+- Skipped (Unqualified): 6
+- Pinakabagong harvest: +6 bagong verified factory (query `prefabricated steel warehouse building`, stop `ok`) — naka-mark na **BAGO** sa table
 
 ## Lahat ng nasa listahan
 
@@ -26,34 +26,40 @@ Source of truth: `suppliers_shortlist.csv` (17 rows). Cycle log: `data/warehouse
 | 6 |  | Tier 2 | Jiangsu Bafang Steel Structure Group Co. Ltd. | Jiangsu China | Shanghai | SGS Group | 67698 | 5 | 2 | Sent | 2026-12-11 |
 | 7 |  | Tier 2 | Shijiazhuang Sanhe Steel Structure Engineering Co. Ltd. | Hebei China | Tianjin | SGS Group | 34865 | 8 | 1 | Sent | 2026-12-11 |
 | 8 |  | Tier 2 | Anhui Sengang Construction Engineering Co. Ltd. | Anhui China | Shanghai | Intertek | 73426 | 3 | 1 | Sent | 2026-12-11 |
-| 9 |  | Tier 2 | Shandong Sealand Equipment Group Rizhao Co. Ltd. | Shandong China | Rizhao/Qingdao | Verified (16 yrs) | 10000 | 25 | 16 | Pending | - |
-| 10 |  | Tier 2 | Qingdao Lingshan Steel Construction Co. Ltd. | Shandong China | Qingdao | Verified (16 yrs) | 26000 | N/A | 16 | Pending | - |
-| 11 | BAGO | Tier 2 | Liaoning Zhongshengda Steel Structure Co., Ltd. | Liaoning, China | Dalian | Verified Manufacturer | 46067 | 7 | 1 | Pending | - |
-| 12 | BAGO | Tier 2 | Henan Gangfulai Steel Structure Engineering Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 8303 | 5 | 2 | Pending | - |
-| 13 | BAGO | Tier 2 | Zhilian Steel Structure (zhucheng) Co., Ltd. | China | - | Verified Manufacturer | 4331 | 2 | 2 | Skipped (Unqualified) | - |
-| 14 | BAGO | Tier 2 | Qingdao Senwang Steel Structure Stock Co., Ltd. | Shandong, China | Qingdao | Intertek | 24396 | 18 | 2 | Skipped (Duplicate of Sent) | - |
-| 15 | BAGO | Tier 2 | Luoyang Huicheng Steel Structure Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 30000 | 11 | 1 | Pending | - |
-| 16 | BAGO | Tier 2 | SKST(Shandong) Steel Structure Co., Ltd. | China | Qingdao | Verified Manufacturer | 50,000-100,000 square meters | - | 1 | Pending | - |
+| 9 |  | Tier 2 | Shandong Sealand Equipment Group Rizhao Co. Ltd. | Shandong China | Rizhao/Qingdao | Verified (16 yrs) | 10000 | 25 | 16 | Sent | 2026-12-11 |
+| 10 |  | Tier 2 | Qingdao Lingshan Steel Construction Co. Ltd. | Shandong China | Qingdao | Verified (16 yrs) | 26000 | N/A | 16 | Sent | 2026-12-11 |
+| 11 |  | Tier 2 | Liaoning Zhongshengda Steel Structure Co., Ltd. | Liaoning, China | Dalian | Verified Manufacturer | 46067 | 7 | 1 | Sent | 2026-12-11 |
+| 12 |  | Tier 2 | Henan Gangfulai Steel Structure Engineering Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 8303 | 5 | 2 | Pending | - |
+| 13 |  | Tier 2 | Zhilian Steel Structure (zhucheng) Co., Ltd. | China | - | Verified Manufacturer | 4331 | 2 | 2 | Skipped (Unqualified) | - |
+| 14 |  | Tier 2 | Qingdao Senwang Steel Structure Stock Co., Ltd. | Shandong, China | Qingdao | Intertek | 24396 | 18 | 2 | Skipped (Duplicate of Sent) | - |
+| 15 |  | Tier 2 | Luoyang Huicheng Steel Structure Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 30000 | 11 | 1 | Pending | - |
+| 16 |  | Tier 2 | SKST(Shandong) Steel Structure Co., Ltd. | China | Qingdao | Verified Manufacturer | 50,000-100,000 square meters | - | 1 | Pending | - |
+| 17 | BAGO | Tier 2 | Tianjin Yaoquan International Trade Co., Ltd. | Tianjin, China | Tianjin | Verified Manufacturer | 21305 | 10 | 2 | Skipped (Unqualified) | - |
+| 18 | BAGO | Tier 2 | Qingdao Jinggang Building Co., Ltd. | Shandong, China | Qingdao | TüVRheinland | 5000 | 9 | 11 | Pending | - |
+| 19 | BAGO | Tier 2 | Hebei Moducube Building Materials Co., Ltd. | Hebei, China | Tianjin | SGS Group | 57 | 1 | 2 | Skipped (Unqualified) | - |
+| 20 | BAGO | Tier 2 | Guangzhou Zhonglian Steel Structure Co., Ltd. | Guangdong, China | Shenzhen/Guangzhou | SGS Group | 9700 | 3 | 3 | Skipped (Unqualified) | - |
+| 21 | BAGO | Tier 2 | Guangdong Zhonghuilvjian Moving House Technology Co., Ltd. | Guangdong, China | Shenzhen/Guangzhou | SGS Group | 16572 | 3 | 6 | Skipped (Unqualified) | - |
+| 22 | BAGO | Tier 2 | Suzhou Zhongchengsheng International Trade Co., Ltd. | Jiangsu, China | Shanghai | Verified Manufacturer | Below 1,000 square meters | - | 6 | Skipped (Unqualified) | - |
 
 ## Mga BAGONG nahuli (6 factory mula sa pinakabagong harvest)
 
 | Rank | Bago | Tier | Kompanya | Lokasyon | FOB Port | Audit | Factory m2 | RD eng | Alibaba yrs | Status | Date_Sent |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 11 | BAGO | Tier 2 | Liaoning Zhongshengda Steel Structure Co., Ltd. | Liaoning, China | Dalian | Verified Manufacturer | 46067 | 7 | 1 | Pending | - |
-| 12 | BAGO | Tier 2 | Henan Gangfulai Steel Structure Engineering Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 8303 | 5 | 2 | Pending | - |
-| 13 | BAGO | Tier 2 | Zhilian Steel Structure (zhucheng) Co., Ltd. | China | - | Verified Manufacturer | 4331 | 2 | 2 | Skipped (Unqualified) | - |
-| 14 | BAGO | Tier 2 | Qingdao Senwang Steel Structure Stock Co., Ltd. | Shandong, China | Qingdao | Intertek | 24396 | 18 | 2 | Skipped (Duplicate of Sent) | - |
-| 15 | BAGO | Tier 2 | Luoyang Huicheng Steel Structure Co., Ltd. | Henan, China | Qingdao/Tianjin | Verified Manufacturer | 30000 | 11 | 1 | Pending | - |
-| 16 | BAGO | Tier 2 | SKST(Shandong) Steel Structure Co., Ltd. | China | Qingdao | Verified Manufacturer | 50,000-100,000 square meters | - | 1 | Pending | - |
+| 17 | BAGO | Tier 2 | Tianjin Yaoquan International Trade Co., Ltd. | Tianjin, China | Tianjin | Verified Manufacturer | 21305 | 10 | 2 | Skipped (Unqualified) | - |
+| 18 | BAGO | Tier 2 | Qingdao Jinggang Building Co., Ltd. | Shandong, China | Qingdao | TüVRheinland | 5000 | 9 | 11 | Pending | - |
+| 19 | BAGO | Tier 2 | Hebei Moducube Building Materials Co., Ltd. | Hebei, China | Tianjin | SGS Group | 57 | 1 | 2 | Skipped (Unqualified) | - |
+| 20 | BAGO | Tier 2 | Guangzhou Zhonglian Steel Structure Co., Ltd. | Guangdong, China | Shenzhen/Guangzhou | SGS Group | 9700 | 3 | 3 | Skipped (Unqualified) | - |
+| 21 | BAGO | Tier 2 | Guangdong Zhonghuilvjian Moving House Technology Co., Ltd. | Guangdong, China | Shenzhen/Guangzhou | SGS Group | 16572 | 3 | 6 | Skipped (Unqualified) | - |
+| 22 | BAGO | Tier 2 | Suzhou Zhongchengsheng International Trade Co., Ltd. | Jiangsu, China | Shanghai | Verified Manufacturer | Below 1,000 square meters | - | 6 | Skipped (Unqualified) | - |
 
 ## Profile links (i-click sa Chrome :9225)
 
-- Liaoning Zhongshengda Steel Structure Co., Ltd. — https://cnlnzsd.en.alibaba.com/company_profile.html
-- Henan Gangfulai Steel Structure Engineering Co., Ltd. — https://flysteel.en.alibaba.com/company_profile.html
-- Zhilian Steel Structure (zhucheng) Co., Ltd. — https://zhilianganggou.en.alibaba.com/company_profile.html
-- Qingdao Senwang Steel Structure Stock Co., Ltd. — https://senwangsteelstructure.en.alibaba.com/company_profile.html
-- Luoyang Huicheng Steel Structure Co., Ltd. — https://hcsteelstructure.en.alibaba.com/company_profile.html
-- SKST(Shandong) Steel Structure Co., Ltd. — https://shengkaisite.en.alibaba.com/company_profile.html
+- Tianjin Yaoquan International Trade Co., Ltd. — https://tjyqgj.en.alibaba.com/company_profile.html
+- Qingdao Jinggang Building Co., Ltd. — https://jinggangbuilding.en.alibaba.com/company_profile.html
+- Hebei Moducube Building Materials Co., Ltd. — https://cnmfzn.en.alibaba.com/company_profile.html
+- Guangzhou Zhonglian Steel Structure Co., Ltd. — https://guangzhouzhonglian.en.alibaba.com/company_profile.html
+- Guangdong Zhonghuilvjian Moving House Technology Co., Ltd. — https://cgcontainer.en.alibaba.com/company_profile.html
+- Suzhou Zhongchengsheng International Trade Co., Ltd. — https://zcsprefabricated2.en.alibaba.com/company_profile.html
 
 ## Saan titingin
 

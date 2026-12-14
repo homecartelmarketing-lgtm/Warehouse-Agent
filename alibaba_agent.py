@@ -52,9 +52,40 @@ DEFAULT_PORT = 9225
 MESSENGER_URL = 'https://message.alibaba.com/message/messenger.htm#/'
 
 
+def resolve_profile_dir(explicit: str | Path | None = None) -> Path:
+    """Resolve dedicated Chrome profile path from --profile-dir, ALIBABA_CHROME_PROFILE env/.env, or default."""
+    raw = str(explicit or '').strip()
+    if raw:
+        return Path(raw).expanduser()
+    env_dir = (os.environ.get('ALIBABA_CHROME_PROFILE') or '').strip()
+    if not env_dir:
+        env_file = BASE_DIR / '.env'
+        if env_file.exists():
+            env_dir = (warehouse_llm._parse_dotenv(env_file).get('ALIBABA_CHROME_PROFILE') or '').strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    return DEFAULT_PROFILE_DIR
+
+
 def is_login_url(url: str) -> bool:
     u = (url or '').lower()
     return 'login.alibaba.com' in u or 'passport.alibaba.com' in u
+
+
+def _handle_url_gate(state: dict, url: str, *, login_reason: str, context: str) -> str:
+    """Check if `url` is a restriction appeal or login page; persist cooldown and return gate name."""
+    if warehouse_safety.is_account_restricted_url(url):
+        warehouse_state.set_cooldown(state, minutes=1440, reason='alibaba_account_restricted')
+        warehouse_state.save_state(state)
+        print(f'  ! STOP: Alibaba account restriction/appeal page detected on {context} ({url}).')
+        print('    Paused automation for 24h. Resolve appeal manually in browser before resuming.')
+        return 'restricted'
+    if is_login_url(url):
+        warehouse_state.set_cooldown(state, minutes=60, reason=login_reason)
+        warehouse_state.save_state(state)
+        print(f'  ! STOP: Alibaba login required on {context}. Sign in on Chrome :9225 and re-run.')
+        return 'login_required'
+    return ''
 
 
 def resolve_drawing_attachments(raw_atts: list[str], no_attachments: bool = False) -> list[Path]:
@@ -80,13 +111,25 @@ def resolve_drawing_attachments(raw_atts: list[str], no_attachments: bool = Fals
     return attachments
 
 
+def _spawn_detached_chrome(cmd: list[str]) -> None:
+    """Launch Chrome detached from the caller console/process group on Windows."""
+    kwargs: dict = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    if sys.platform == 'win32':
+        kwargs['creationflags'] = (
+            getattr(subprocess, 'DETACHED_PROCESS', 0)
+            | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        )
+        kwargs['close_fds'] = True
+    subprocess.Popen(cmd, **kwargs)
+
+
 def ensure_chrome_online(port: int, profile_dir: Path | None = None, wait_s: float = 6.0) -> dict:
     """Return an active Chrome tab on `port`, auto-launching dedicated Chrome if offline."""
     try:
         return get_active_tab(port)
     except Exception:
         pass
-    pdir = profile_dir or DEFAULT_PROFILE_DIR
+    pdir = Path(profile_dir) if profile_dir else resolve_profile_dir()
     pdir.mkdir(parents=True, exist_ok=True)
     chrome = find_chrome_exe()
     cmd = [
@@ -97,7 +140,7 @@ def ensure_chrome_online(port: int, profile_dir: Path | None = None, wait_s: flo
         '--no-default-browser-check',
         'https://www.alibaba.com/',
     ]
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _spawn_detached_chrome(cmd)
     print(f'[Auto-Launch] Chrome was offline; launched dedicated Alibaba Chrome on port {port}...')
     import time
     deadline = time.time() + wait_s
@@ -247,7 +290,7 @@ def cmd_launch(args):
         pass
 
     chrome = find_chrome_exe()
-    profile_dir = Path(args.profile_dir)
+    profile_dir = resolve_profile_dir(getattr(args, 'profile_dir', None))
     profile_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         chrome,
@@ -255,11 +298,49 @@ def cmd_launch(args):
         f'--remote-debugging-port={args.port}',
         '--no-first-run',
         '--no-default-browser-check',
-        'https://login.alibaba.com/',
+        'https://i.alibaba.com/',
     ]
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _spawn_detached_chrome(cmd)
     print(f'Launched Chrome on port {args.port} with profile: {profile_dir}')
     print('Log in to your Alibaba account in that window, then run `status`, `search`, or `rfq`.')
+
+
+async def run_check_login(args) -> int:
+    """Verify Chrome :9225 is signed into Alibaba (including Messenger when needed); clear stale login cooldown."""
+    with warehouse_lock.cdp_lock('check_login', wait_seconds=10) as acquired:
+        if not acquired:
+            print('[Check] Chrome CDP :9225 busy; try again in a few seconds.')
+            return 1
+        state = warehouse_state.load_state()
+        reason = str(state.get('pause_reason') or '')
+        tab = ensure_chrome_online(args.port, profile_dir=resolve_profile_dir(getattr(args, 'profile_dir', None)))
+        async with CDPSession(tab['webSocketDebuggerUrl']) as cdp:
+            await cdp.goto('https://i.alibaba.com/', wait_s=4.5)
+            cur_url = str(await cdp.eval_js('location.href') or '')
+            if warehouse_safety.is_account_restricted_url(cur_url):
+                _handle_url_gate(state, cur_url, login_reason='alibaba_login_required', context='check-login')
+                return 3
+            if is_login_url(cur_url):
+                print('[LOGIN REQUIRED] Dedicated Chrome :9225 is NOT signed in to Alibaba yet.')
+                print('Sign in inside the Chrome :9225 window that opened (NOT your regular Chrome), then retry.')
+                return 2
+            if reason in ('alibaba_login_messenger', 'alibaba_login_reply'):
+                await cdp.goto(MESSENGER_URL, wait_s=4.5)
+                msg_url = str(await cdp.eval_js('location.href') or '')
+                if warehouse_safety.is_account_restricted_url(msg_url):
+                    _handle_url_gate(state, msg_url, login_reason='alibaba_login_messenger', context='Message Center')
+                    return 3
+                if is_login_url(msg_url):
+                    print('[LOGIN REQUIRED] Alibaba Message Center still requires login in Chrome :9225.')
+                    return 2
+        if reason.startswith('alibaba_login'):
+            state['pause_until'] = 0.0
+            state['pause_reason'] = ''
+            warehouse_state.save_state(state)
+            print(f'[OK] Alibaba login verified on Chrome :9225 (cleared stale cooldown: {reason}).')
+        else:
+            print('[OK] Alibaba login verified on Chrome :9225.')
+        return 0
 
 
 def cmd_status(args):
@@ -270,6 +351,8 @@ def cmd_status(args):
         print(f'Chrome CDP: ONLINE (port {args.port}, {ver.get("Browser")}, {len(pages)} tab(s))')
         for t in pages[:5]:
             print(f'  - {t.get("title", "")[:60]} | {t.get("url", "")}')
+        if any(is_login_url(t.get('url', '')) for t in pages):
+            print('[ACTION NEEDED] Chrome is on Alibaba login — sign in inside that window before live sends.')
     except Exception as e:
         print(f'Chrome CDP: OFFLINE on port {args.port} ({e})')
 
@@ -420,7 +503,7 @@ async def run_search(args) -> tuple[list[dict], str]:
             return [], 'locked'
 
         state = warehouse_state.load_state()
-        tab = ensure_chrome_online(args.port)
+        tab = ensure_chrome_online(args.port, profile_dir=resolve_profile_dir(getattr(args, 'profile_dir', None)))
         existing = load_csv(csv_path)
         existing_urls = {(r.get('Profile_URL') or '').split('?')[0].lower() for r in existing}
         max_rank = max([int(r['Rank']) for r in existing if str(r.get('Rank', '')).isdigit()] + [0])
@@ -445,11 +528,9 @@ async def run_search(args) -> tuple[list[dict], str]:
                 print(f'[Search] Page {page_num}: {search_url}')
                 await cdp.goto(search_url, wait_s=5.0)
                 cur_url = await cdp.eval_js('location.href')
-                if is_login_url(cur_url):
-                    warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_required')
-                    warehouse_state.save_state(state)
-                    print('STOP: Alibaba login required. Sign in on the Chrome :9225 window and re-run.')
-                    return added_rows, 'login_required'
+                gate = _handle_url_gate(state, str(cur_url or ''), login_reason='alibaba_login_required', context='search page')
+                if gate:
+                    return added_rows, gate
                 res = await cdp.eval_js(JS_SEARCH_EXTRACT)
                 if res.get('captcha'):
                     warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_captcha')
@@ -472,11 +553,10 @@ async def run_search(args) -> tuple[list[dict], str]:
                 print(f'  -> Scraping: {c["name"]}')
                 await cdp.goto(c['url'], wait_s=3.5)
                 prof = await cdp.eval_js(JS_PROFILE_EXTRACT)
-                if is_login_url(prof.get('url', '')):
-                    warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_mid_scrape')
-                    warehouse_state.save_state(state)
-                    print('STOP: Alibaba login required mid-scrape! Saving progress so far.')
-                    stop_reason = 'login_required'
+                prof_url = str(prof.get('url', '') or '')
+                gate = _handle_url_gate(state, prof_url, login_reason='alibaba_login_mid_scrape', context='supplier profile')
+                if gate:
+                    stop_reason = gate
                     break
                 if prof.get('captcha'):
                     warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_captcha_mid_scrape')
@@ -528,6 +608,10 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
 
     inline_msg = getattr(args, 'message', '') or ''
     msg_file = getattr(args, 'message_file', '') or ''
+    has_explicit_message = bool(inline_msg.strip() or msg_file)
+    personalize = (not has_explicit_message) and bool(getattr(args, 'personalize', True))
+    use_llm = not bool(getattr(args, 'no_llm', False))
+    backend = getattr(args, 'backend', 'qwen')
     if inline_msg.strip():
         message_text = inline_msg.strip()
         template_label = 'inline --message'
@@ -540,11 +624,15 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
         template_label = str(mp)
     else:
         template_path = Path(args.template)
-        if not template_path.exists():
+        if not personalize and not template_path.exists():
             print(f'Template not found: {template_path}', file=sys.stderr)
             sys.exit(1)
-        message_text = template_path.read_text(encoding='utf-8').strip()
-        template_label = str(template_path)
+        message_text = template_path.read_text(encoding='utf-8').strip() if template_path.exists() else ''
+        template_label = (
+            f'personalized ({backend if use_llm else "rotated-fallback"})'
+            if personalize
+            else str(template_path)
+        )
 
     raw_atts = list(getattr(args, 'attachment', None) or []) + list(getattr(args, 'drawing', None) or [])
     attachments = resolve_drawing_attachments(raw_atts, no_attachments=getattr(args, 'no_attachments', False))
@@ -599,7 +687,7 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
     print(f'Targets ({len(targets)}):')
     for _, r in targets:
         print(f'  - [{r.get("Rank")}] {r.get("Company_Name")} ({r.get("Tier")})')
-    print(f'Template: {template_label} ({len(message_text)} chars)')
+    print(f'Template: {template_label}' + ('' if personalize else f' ({len(message_text)} chars)'))
     print('Attachments: ' + (', '.join(a.name for a in attachments) if attachments else 'None'))
 
     state = warehouse_state.load_state()
@@ -622,7 +710,7 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
             return
 
         state = warehouse_state.load_state()
-        tab = ensure_chrome_online(args.port)
+        tab = ensure_chrome_online(args.port, profile_dir=resolve_profile_dir(getattr(args, 'profile_dir', None)))
         sent_count = 0
         today = datetime.date.today().isoformat()
 
@@ -637,10 +725,7 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
                 print(f'  1. Opening profile: {prof_url}')
                 await cdp.goto(prof_url, wait_s=4.0)
                 cur_url = await cdp.eval_js('location.href')
-                if is_login_url(cur_url):
-                    warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_required')
-                    warehouse_state.save_state(state)
-                    print('  ! STOP: Alibaba login required. Sign in on the Chrome :9225 window and re-run.')
+                if _handle_url_gate(state, str(cur_url or ''), login_reason='alibaba_login_required', context='profile page'):
                     break
                 prof_captcha = await cdp.eval_js(r'''/drag the slider|captcha/i.test((document.body ? document.body.innerText : '').slice(0, 600))''')
                 if prof_captcha:
@@ -660,10 +745,7 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
                 print('  2. Opening Contact Supplier form...')
                 await cdp.goto(contact_url, wait_s=4.5)
                 form_url = await cdp.eval_js('location.href')
-                if is_login_url(form_url):
-                    warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_on_contact_form')
-                    warehouse_state.save_state(state)
-                    print('  ! STOP: Alibaba login required on Contact Supplier form. Sign in on Chrome :9225 and re-run.')
+                if _handle_url_gate(state, str(form_url or ''), login_reason='alibaba_login_on_contact_form', context='Contact Supplier form'):
                     break
                 form_captcha = await cdp.eval_js(r'''/drag the slider|captcha/i.test((document.body ? document.body.innerText : '').slice(0, 600))''')
                 if form_captcha:
@@ -672,11 +754,26 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
                     print('  ! STOP: CAPTCHA detected on Contact Supplier form. Solve in Chrome :9225.')
                     break
 
+                if personalize:
+                    supplier_msg, msg_source = warehouse_llm.draft_personalized_rfq(
+                        r,
+                        style_index=(row_idx + i - 1),
+                        use_llm=use_llm,
+                        backend=backend,
+                    )
+                else:
+                    supplier_msg, msg_source = message_text, 'static-template'
+
+                rfq_ok, rfq_err = warehouse_safety.validate_initial_rfq(supplier_msg, require_core_specs=False)
+                if not rfq_ok:
+                    print(f'  ! Blocked outbound RFQ by safety validator: {rfq_err}')
+                    continue
+
                 # Fill message textarea with proper React/DOM events
                 fill_js = rf'''(() => {{
                   const ta = document.querySelector('textarea#inquiry-content') || document.querySelector('textarea');
                   if (!ta) return {{ok: false, reason: 'textarea not found', url: location.href}};
-                  const msg = {json.dumps(message_text)};
+                  const msg = {json.dumps(supplier_msg)};
                   const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
                   setter.call(ta, msg);
                   ta.dispatchEvent(new Event('input', {{bubbles: true}}));
@@ -702,7 +799,7 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
                 if recip:
                     state.setdefault('rfq_recipient_hints', {})[recip.lower()] = comp
                     warehouse_state.save_state(state)
-                print(f'  3. Filled message ({fill_res["filledLen"]} chars) -> Recipient: {recip or comp}')
+                print(f'  3. Filled message ({fill_res["filledLen"]} chars, {msg_source}) -> Recipient: {recip or comp}')
 
                 attach_ok = True
                 if attachments:
@@ -751,6 +848,8 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
                   const captcha = /drag the slider|captcha|verify/i.test(txt);
                   return {ok, captcha, url: location.href, snippet: txt.slice(0, 220)};
                 })()''')
+                if _handle_url_gate(state, str(verify.get('url') or ''), login_reason='alibaba_login_after_rfq', context='post-Send page'):
+                    break
                 if verify.get('captcha'):
                     warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_captcha_after_rfq')
                     warehouse_state.save_state(state)
@@ -1149,7 +1248,7 @@ async def run_inbox(args) -> dict:
             return {'status': 'locked', 'replies_sent': 0, 'quotes_updated': 0}
 
         state = warehouse_state.load_state()
-        tab = ensure_chrome_online(args.port)
+        tab = ensure_chrome_online(args.port, profile_dir=resolve_profile_dir(getattr(args, 'profile_dir', None)))
         replies_sent = 0
         quotes_updated = 0
         scanned = 0
@@ -1157,11 +1256,9 @@ async def run_inbox(args) -> dict:
         async with CDPSession(tab['webSocketDebuggerUrl']) as cdp:
             await cdp.goto(MESSENGER_URL, wait_s=5.0)
             cur_url = await cdp.eval_js('location.href')
-            if is_login_url(cur_url):
-                warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_messenger')
-                warehouse_state.save_state(state)
-                print('[Inbox] STOP: Alibaba login required in Chrome :9225.')
-                return {'status': 'login_required', 'replies_sent': 0, 'quotes_updated': 0}
+            gate = _handle_url_gate(state, str(cur_url or ''), login_reason='alibaba_login_messenger', context='Alibaba Message Center')
+            if gate:
+                return {'status': gate, 'replies_sent': 0, 'quotes_updated': 0}
 
             listing = await cdp.eval_js(JS_INBOX_LIST)
             if listing.get('captcha'):
@@ -1322,15 +1419,13 @@ async def run_reply(args) -> dict:
             print('[Reply] Chrome CDP :9225 busy; skipping.')
             return {'status': 'locked'}
         state = warehouse_state.load_state()
-        tab = ensure_chrome_online(args.port)
+        tab = ensure_chrome_online(args.port, profile_dir=resolve_profile_dir(getattr(args, 'profile_dir', None)))
         async with CDPSession(tab['webSocketDebuggerUrl']) as cdp:
             await cdp.goto(MESSENGER_URL, wait_s=5.0)
             cur_url = await cdp.eval_js('location.href')
-            if is_login_url(cur_url):
-                warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_login_reply')
-                warehouse_state.save_state(state)
-                print('[Reply] STOP: Alibaba login required in Chrome :9225.')
-                return {'status': 'login_required'}
+            gate = _handle_url_gate(state, str(cur_url or ''), login_reason='alibaba_login_reply', context='Alibaba Message Center')
+            if gate:
+                return {'status': gate}
             listing = await cdp.eval_js(JS_INBOX_LIST)
             if listing.get('captcha'):
                 warehouse_state.set_cooldown(state, minutes=60, reason='alibaba_captcha_reply')
@@ -1395,12 +1490,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description='Alibaba Steel Warehouse Sourcing & RFQ Automation Agent')
     p.add_argument('--port', type=int, default=DEFAULT_PORT, help=f'Chrome CDP port (default: {DEFAULT_PORT})')
     p.add_argument('--csv', default=str(DEFAULT_CSV), help='Path to suppliers_shortlist.csv')
+    p.add_argument('--profile-dir', default='', help='Override Chrome profile directory (or set ALIBABA_CHROME_PROFILE)')
     sub = p.add_subparsers(dest='command', required=True)
 
     p_launch = sub.add_parser('launch', help='Launch dedicated Chrome profile for Alibaba login')
-    p_launch.add_argument('--profile-dir', default=str(DEFAULT_PROFILE_DIR))
+    p_launch.add_argument('--profile-dir', default=argparse.SUPPRESS)
 
     sub.add_parser('status', help='Check Chrome CDP status and shortlist summary')
+    sub.add_parser('check-login', help='Verify dedicated Chrome :9225 is logged into Alibaba')
 
     p_search = sub.add_parser('search', help='Search Alibaba verified suppliers and append to CSV')
     p_search.add_argument('--query', default='steel structure warehouse')
@@ -1423,7 +1520,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rfq.add_argument('--drawing', action='append', default=[], help='Local warehouse drawing image/CAD file(s) to attach (default: assets/warehouse_drawing.png)')
     p_rfq.add_argument('--attachment', action='append', default=[], help='Alias for --drawing (strictly blocks quotation/benchmark files)')
     p_rfq.add_argument('--no-attachments', action='store_true', help='Send RFQ without any file attachments')
-    p_rfq.add_argument('--delay', type=float, default=8.0, help='Seconds between sends')
+    p_rfq.add_argument('--delay', type=float, default=30.0, help='Seconds between sends')
+    p_rfq.add_argument('--no-personalize', dest='personalize', action='store_false', default=True, help='Use static rfq_template.txt instead of per-supplier Qwen customization')
+    p_rfq.add_argument('--no-llm', action='store_true', help='Use rotated deterministic fallback templates instead of LLM API')
+    p_rfq.add_argument('--backend', choices=('qwen', 'agy'), default='qwen')
     p_rfq.add_argument('--also-broadcast-rfq', action='store_true', help='Keep Alibaba 24h auto-RFQ broadcast checkbox checked')
     p_rfq.add_argument('--include-non-pending', action='store_true')
     p_rfq.add_argument('--send', action='store_true', help='Actually click Send inquiry now (default is dry-run)')
@@ -1446,7 +1546,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument('--drawing', action='append', default=[], help='Local warehouse drawing image/CAD file(s) to attach (default: assets/warehouse_drawing.png)')
     p_auto.add_argument('--attachment', action='append', default=[], help='Alias for --drawing')
     p_auto.add_argument('--no-attachments', action='store_true')
-    p_auto.add_argument('--delay', type=float, default=8.0, help='Seconds between sends')
+    p_auto.add_argument('--delay', type=float, default=30.0, help='Seconds between sends')
+    p_auto.add_argument('--no-personalize', dest='personalize', action='store_false', default=True, help='Use static rfq_template.txt instead of per-supplier Qwen customization')
     p_auto.add_argument('--also-broadcast-rfq', action='store_true')
     p_auto.add_argument('--fallback-existing', action='store_true', help='Also include existing Pending rows if search finds fewer new suppliers')
     p_auto.add_argument('--send', action='store_true', help='Actually click Send inquiry now (default is dry-run)')
@@ -1477,6 +1578,8 @@ def main():
         cmd_launch(args)
     elif args.command == 'status':
         cmd_status(args)
+    elif args.command == 'check-login':
+        raise SystemExit(asyncio.run(run_check_login(args)))
     elif args.command == 'search':
         asyncio.run(run_search(args))
     elif args.command == 'rfq':

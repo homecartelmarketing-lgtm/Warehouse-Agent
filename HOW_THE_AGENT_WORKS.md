@@ -1,6 +1,6 @@
 # Warehouse Agent — End-to-End Sourcing & Alibaba Drawing RFQ Guide
 
-**Project Folder:** `C:\Users\User\Desktop\Warehouse Agent`  
+**Project Folder:** `./` (Warehouse Agent project root)  
 **Last Verified Run:** 2026-12-11 (Chrome CDP port `9225`, dry-run verified on Supplier #1 with `warehouse_drawing.png` attached on Alibaba Contact Supplier form)
 
 ---
@@ -72,7 +72,7 @@ It drives a **dedicated, isolated Google Chrome profile** over Chrome DevTools P
 | `HOW_THE_AGENT_WORKS.md` | This end-to-end operational guide | No |
 
 **Dedicated Chrome Profile Path:**  
-`C:\Users\User\AppData\Local\hermes\cache\chrome-alibaba-profile` (CDP debugging port `9225`)
+`%LOCALAPPDATA%\hermes\cache\chrome-alibaba-profile` (CDP debugging port `9225`; override via `ALIBABA_CHROME_PROFILE` in `.env` or `--profile-dir`)
 
 ---
 
@@ -164,33 +164,33 @@ Expect factory structural engineers to ask about these minor inconsistencies pri
 
 ## 7. Command Cheat Sheet
 
-Run these from `C:/Users/User/Desktop/Warehouse Agent` (use `bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh"` in Hermes/git-bash, or `.\run_agent.bat` in PowerShell/CMD):
+Run these from the Warehouse Agent project root (use `bash ./run_agent.sh` in Hermes/git-bash, or `.\run_agent.bat` in PowerShell/CMD):
 
 ```bash
 # 1. Check Chrome CDP connection (:9225) + shortlist status
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" status
+bash ./run_agent.sh status
 
 # 2. Open dedicated Alibaba Chrome window (port 9225)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" launch
+bash ./run_agent.sh launch
 
 # 3. ONE-STEP (Utos -> Hanap + Bigay Local Drawing): search verified factories + fill RFQ + attach local drawing
 # Dry-run default; add --send --yes --delay 8 to send live (add --no-llm to skip Qwen screening)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" auto --query "steel structure warehouse" --max-profiles 5 --limit 5 --drawing "C:/Users/User/Desktop/Warehouse Agent/assets/warehouse_drawing.png"
+bash ./run_agent.sh auto --query "steel structure warehouse" --max-profiles 5 --limit 5 --drawing "./assets/warehouse_drawing.png"
 
 # 4. Search & scrape additional verified warehouse factories into CSV only
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" search --query "steel structure warehouse" --pages 1 --max-profiles 6
+bash ./run_agent.sh search --query "steel structure warehouse" --pages 1 --max-profiles 6
 
 # 5. Dry-run RFQ on 1 Tier 1 supplier (fills text + attaches local drawing, NO send)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" rfq --tier "Tier 1" --limit 1 --drawing "C:/Users/User/Desktop/Warehouse Agent/assets/warehouse_drawing.png"
+bash ./run_agent.sh rfq --tier "Tier 1" --limit 1 --drawing "./assets/warehouse_drawing.png"
 
 # 6. Live send RFQ + local drawing to Tier 1 suppliers (max 5/batch)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" rfq --tier "Tier 1" --limit 5 --delay 8 --send --yes
+bash ./run_agent.sh rfq --tier "Tier 1" --limit 5 --delay 8 --send --yes
 
 # 7. Talk to suppliers / check Alibaba Message Center (extract text quotes + draft/send validated Q&A replies)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" inbox --limit 15
+bash ./run_agent.sh inbox --limit 15
 
 # 8. Send a specific follow-up message (and optional local drawing) to one supplier in Alibaba Messenger (add --send for live)
-bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" reply --company "Senwang" --message "Confirmed: 18.5m x 64.0m (1,184 m2), 10m clear base, 75 m/s wind. Please send itemized FOB USD/ton breakdown here on Alibaba."
+bash ./run_agent.sh reply --company "Senwang" --message "Confirmed: 18.5m x 64.0m (1,184 m2), 10m clear base, 75 m/s wind. Please send itemized FOB USD/ton breakdown here on Alibaba."
 ```
 
 ---
@@ -225,8 +225,8 @@ So that any **fresh new Hermes session** (including the Qwen-powered `warehouse-
 |---|---|---|
 | **Profile Identity** | `%LOCALAPPDATA%/hermes/profiles/warehouse-agent/SOUL.md` | Always loaded by `hermes -p warehouse-agent` regardless of cwd; enforces Alibaba-only, drawing-only, workspace fence, and points to project docs. |
 | **Profile Memory** | `%LOCALAPPDATA%/hermes/profiles/warehouse-agent/memories/MEMORY.md` & `USER.md` | Compact persistent environment facts (paths, Chrome `:9225`, bash-safe command syntax) and user Taglish reporting preferences. |
-| **Project Context** | `C:/Users/User/Desktop/Warehouse Agent/AGENTS.md` | Auto-injected when Hermes runs inside `Warehouse Agent`; concise operating guide + continuous-run rules. |
+| **Project Context** | `./AGENTS.md` | Auto-injected when Hermes runs inside `Warehouse Agent`; concise operating guide + continuous-run rules. |
 | **Reusable Skill** | `warehouse-sourcing/SKILL.md` | On-demand skill loaded in both `warehouse-agent` and `default` profiles with bash-safe commands, drawing Q&A, and guardrails. |
-| **Operational SOP** | `C:/Users/User/Desktop/Warehouse Agent/RUNBOOK.md` | Continuous-run state machine, anti-repeat Alibaba keyword queue, CAPTCHA/login recovery, Alibaba Q&A templates, quote logging, and ready-to-use Qwen CLI/cron templates (offline until activated). |
+| **Operational SOP** | `./RUNBOOK.md` | Continuous-run state machine, anti-repeat Alibaba keyword queue, CAPTCHA/login recovery, Alibaba Q&A templates, quote logging, and ready-to-use Qwen CLI/cron templates (offline until activated). |
 
-> **Windows git-bash note:** Inside Hermes `terminal`, invoke `bash "C:/Users/User/Desktop/Warehouse Agent/run_agent.sh" <cmd>` (avoid `run_agent.bat` from git-bash when arguments have spaces like `"Tier 1"` because `cmd.exe /c` strips outer quotes, and never prefix with PowerShell's `&`).
+> **Windows git-bash note:** Inside Hermes `terminal`, invoke `bash ./run_agent.sh <cmd>` from the project root (avoid `run_agent.bat` from git-bash when arguments have spaces like `"Tier 1"` because `cmd.exe /c` strips outer quotes, and never prefix with PowerShell's `&`).

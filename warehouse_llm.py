@@ -13,11 +13,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from warehouse_safety import validate_outbound_reply
+from warehouse_safety import validate_initial_rfq, validate_outbound_reply
 
 DEFAULT_QWEN_MODEL = os.environ.get("WAREHOUSE_QWEN_MODEL", "qwen3.8-flash")
 DEFAULT_QWEN_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-DEFAULT_AGY_MODEL = os.environ.get("WAREHOUSE_AGY_MODEL", "gemini-4-neon-high")
+DEFAULT_AGY_MODEL = os.environ.get("WAREHOUSE_AGY_MODEL", "gemini-4-hydrogen-high")
 
 FIXED_BUYER_FACTS = """\
 PROJECT SPECIFICATIONS (FIXED BUYER FACTS):
@@ -500,3 +500,105 @@ def draft_supplier_reply(
         "needs_human": needs_human,
         "reason": reason,
     }
+
+
+_RFQ_STYLE_GUIDES = (
+    "Style 1 (Concise Engineering): Start with a brief greeting mentioning their factory and nearest FOB port, then list bulleted project criteria and required FOB breakdown.",
+    "Style 2 (Conversational Procurement): Write 2-3 short, natural paragraphs asking for an itemized FOB quotation, keeping steel structure separate from optional mezzanines and cladding.",
+    "Style 3 (Direct Spec Sheet): Open directly with a short 1-line intro for their engineering/sales team, followed by numbered requirements 1-4.",
+)
+
+
+def _format_rfq_context(row: dict[str, Any]) -> tuple[str, str, str]:
+    company = str(row.get("Company_Name") or "Supplier").strip()
+    port = str(row.get("Nearest_FOB_Port") or "").strip() or "China Port"
+    audit = str(row.get("Verified_Audit") or "").strip()
+    if audit.lower() in ("", "verified manufacturer"):
+        audit_note = "verified manufacturing profile"
+    else:
+        audit_note = f"{audit}-audited profile"
+    return company, port, audit_note
+
+
+def render_personalized_rfq_fallback(row: dict[str, Any], *, style_index: int = 0) -> str:
+    """Deterministic, rotated, supplier-specific RFQ without off-platform keyword triggers."""
+    company, port, audit_note = _format_rfq_context(row)
+    variant = int(style_index) % 3
+    if variant == 1:
+        return (
+            f"Hi {company} Sales & Engineering Team,\n\n"
+            f"We saw your {audit_note} and export capability via {port} Port. "
+            "We are shortlisting steel fabricators for an industrial warehouse in the Philippines "
+            "and attached our concept drawing for your review.\n\n"
+            "Please send an itemized FOB quotation keeping Steel Structure Only "
+            "(18.5m x 64.0m = 1,184 m2; 10m clear eave height base + 12m delta; 75 m/s typhoon wind; "
+            "0 snow; Q355B welded H-steel main frame; Q235B bracing; galvanized Z/C purlins & girts; "
+            "Sa 2.5 + >=60 um primer) separate from Option A (1-floor mezzanine 300-500 m2), "
+            "Option B (2-floor mezzanine 600-1,000 m2), and optional cladding.\n\n"
+            "Kindly include estimated steel tonnage, USD/ton per category, 40'HQ containers (plus skids), "
+            "and lead time here in Alibaba Message Center."
+        )
+    if variant == 2:
+        return (
+            f"Hello {company},\n\n"
+            f"We are requesting an FOB {port} quotation for a 1,184 m2 (18.5m x 64.0m) steel structure warehouse "
+            "in the Philippines (see attached concept layout):\n"
+            "1. Main frame: Q355B welded H-steel, 10m clear height base (with 12m delta), 75 m/s wind speed, 0 snow, Sa 2.5 + >=60 um anti-rust primer.\n"
+            "2. Secondary & purlins: Q235B bracing + galvanized Z/C purlins/girts (state zinc g/m2).\n"
+            "3. Separate optional items: Option A (1-floor mezzanine 300-500 m2), Option B (2-floor mezzanine 600-1,000 m2), and roof/wall cladding.\n"
+            "4. Commercial: Itemized USD/ton + total tons, 40'HQ container count + optional lightweight skids, and production lead time.\n\n"
+            "Please send your itemized PDF/Excel breakdown directly here in Alibaba Message Center."
+        )
+    return (
+        f"Hello {company} Team,\n\n"
+        f"We noticed your {audit_note} and export operations through {port}. "
+        "We are sourcing a prefabricated steel structure warehouse for a Philippines project "
+        "and would appreciate an itemized FOB China Port quotation based on the attached drawing:\n"
+        "- Dimensions: 18.5m (W) x 64.0m (L) = 1,184 m2; 10m clear height base (indicate 12m delta)\n"
+        "- Design Load & Coating: 75 m/s typhoon wind, 0 snow; Q355B H-steel main frame, Q235B bracing, "
+        "galvanized Z/C purlins/girts, Sa 2.5 + >=60 um primer\n"
+        "- Separate Optional Scope: Option A mezzanine (1 floor, 300-500 m2), Option B mezzanine (2 floors, 600-1,000 m2), and cladding\n"
+        "- Breakdown Needed: Q355B USD/ton, total steel tons, fasteners/bolts, FOB port charges, 40'HQ containers + skids, and lead time\n\n"
+        "Please reply with your itemized quotation here in Alibaba Message Center. Thank you!"
+    )
+
+
+def draft_personalized_rfq(
+    row: dict[str, Any],
+    *,
+    style_index: int = 0,
+    use_llm: bool = True,
+    backend: str = "qwen",
+) -> tuple[str, str]:
+    """Generate a unique, spec-complete initial RFQ per supplier; falls back cleanly to rotated templates."""
+    if not use_llm:
+        return render_personalized_rfq_fallback(row, style_index=style_index), "template-rotated"
+
+    company, port, audit_note = _format_rfq_context(row)
+    location = str(row.get("Location") or "China").strip()
+    area = str(row.get("Factory_Area_m2") or "").strip() or "N/A"
+    style_guide = _RFQ_STYLE_GUIDES[int(style_index) % len(_RFQ_STYLE_GUIDES)]
+
+    prompt = (
+        f"{FIXED_BUYER_FACTS}\n"
+        "TASK: Write ONE unique, natural, polite initial RFQ inquiry tailored to this supplier so consecutive inquiries do not look copy-pasted.\n"
+        f"{style_guide}\n"
+        "STRICT RULES:\n"
+        "- Reference the supplier's name and FOB port naturally.\n"
+        "- Include ALL core specs: 18.5m x 64.0m (1,184 m2), 10m clear height base (+ 12m delta), 75 m/s wind, 0 snow, Q355B main frame, Q235B secondary, galvanized Z/C purlins, Sa 2.5 + >=60 um primer, separate optional Option A (300-500 m2) & Option B (600-1,000 m2) mezzanines and cladding, itemized USD/ton + total tons + 40'HQ containers + lead time.\n"
+        "- Ask them to reply directly in Alibaba Message Center. NEVER mention WhatsApp, WeChat, Viber, Telegram, or external email words at all.\n"
+        "- NEVER mention Sherry, Lanying, Tianying, or any benchmark dollar figures.\n"
+        "- Keep length between 650 and 1,600 characters.\n"
+        'Return strict JSON: {"rfq_text": "..."}\n\n'
+        f"TARGET SUPPLIER:\n- Company: {company}\n- Location: {location}\n- Nearest FOB Port: {port}\n- Audit: {audit_note}\n- Factory Area m2: {area}"
+    )
+    try:
+        res = call_llm_json(prompt, backend=backend, timeout=60)
+        candidate = str(res.get("rfq_text") or "").strip()
+    except Exception:
+        return render_personalized_rfq_fallback(row, style_index=style_index), "template-fallback"
+
+    ok, _ = validate_initial_rfq(candidate, require_core_specs=True)
+    if not ok:
+        return render_personalized_rfq_fallback(row, style_index=style_index), "template-fallback"
+    return candidate, f"{backend}-personalized"

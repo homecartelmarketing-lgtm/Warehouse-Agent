@@ -107,3 +107,56 @@ def test_draft_supplier_reply_enforces_outbound_validator(monkeypatch):
     assert res["should_reply"] is False
     assert res["needs_human"] is True
     assert "blocked" in res["reason"].lower()
+
+
+def test_draft_personalized_rfq_rotates_and_falls_back_safely(monkeypatch):
+    row1 = {
+        "Company_Name": "Qingdao Jinggang Building Co., Ltd.",
+        "Location": "Shandong, China",
+        "Nearest_FOB_Port": "Qingdao",
+        "Verified_Audit": "TUV Rheinland",
+        "Factory_Area_m2": "5000",
+    }
+    row2 = {
+        "Company_Name": "Hebei Zhaopeng Steel Structure Co., Ltd.",
+        "Location": "Hebei, China",
+        "Nearest_FOB_Port": "Tianjin",
+        "Verified_Audit": "Verified Manufacturer",
+        "Factory_Area_m2": "43399",
+    }
+
+    # Valid LLM JSON passes validation and includes supplier details
+    monkeypatch.setattr(
+        llm,
+        "call_llm_json",
+        lambda *a, **kw: {
+            "rfq_text": (
+                "Hello Qingdao Jinggang Building Co., Ltd. Team, we noted your TUV Rheinland audit and Qingdao export port. "
+                "Please quote FOB Qingdao for an 18.5m x 64.0m (1,184 m2) warehouse, 10m base + 12m delta, 75 m/s wind, "
+                "Q355B main frame, separate optional mezzanines, via Alibaba Message Center."
+            )
+        },
+    )
+    msg_llm, src_llm = llm.draft_personalized_rfq(row1, style_index=0, use_llm=True, backend="qwen")
+    assert src_llm == "qwen-personalized"
+    assert "Qingdao Jinggang" in msg_llm
+
+    # Blocked keyword from LLM triggers clean fallback without WhatsApp/WeChat
+    monkeypatch.setattr(
+        llm,
+        "call_llm_json",
+        lambda *a, **kw: {
+            "rfq_text": "Hi, quote 18.5m x 64m 75 m/s Q355B on Alibaba, not WhatsApp."
+        },
+    )
+    msg_fb, src_fb = llm.draft_personalized_rfq(row1, style_index=1, use_llm=True, backend="qwen")
+    assert src_fb == "template-fallback"
+    assert "whatsapp" not in msg_fb.lower()
+    assert "Qingdao Jinggang" in msg_fb
+
+    # Deterministic rotation produces distinct formats per style_index
+    d0, _ = llm.draft_personalized_rfq(row1, style_index=0, use_llm=False)
+    d1, _ = llm.draft_personalized_rfq(row2, style_index=1, use_llm=False)
+    d2, _ = llm.draft_personalized_rfq(row2, style_index=2, use_llm=False)
+    assert d0 != d1 and d1 != d2
+    assert "Tianjin" in d1 and "Hebei Zhaopeng" in d1

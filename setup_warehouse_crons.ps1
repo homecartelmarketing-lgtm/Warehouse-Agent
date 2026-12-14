@@ -1,6 +1,7 @@
 param(
     [string]$Profile = "warehouse-agent",
-    [string]$Deliver = "local"
+    [string]$Deliver = "local",
+    [switch]$ForceUpdate
 )
 
 $ErrorActionPreference = "Stop"
@@ -84,9 +85,9 @@ cmd = [
     "drive",
     "--send",
     "--min-pending", "8",
-    "--batch", "3",
-    "--daily-cap", "12",
-    "--delay", "12",
+    "--batch", "2",
+    "--daily-cap", "5",
+    "--delay", "45",
     "--harvest-pages", "1",
     "--harvest-profiles", "6",
     "--backend", "qwen",
@@ -116,29 +117,34 @@ raise SystemExit(proc.returncode)
 Set-Content -Path (Join-Path $ScriptsDir "warehouse_drive_job.py") -Value $DriveShimBody -Encoding UTF8
 Write-Host "Synced 4 active shim scripts to $ScriptsDir" -ForegroundColor Cyan
 
-# 2. Check existing cron jobs to stay idempotent
+# 2. Check existing cron jobs to stay idempotent (or replace when -ForceUpdate is passed)
 $JobsJsonPath = Join-Path $ProfileRoot "cron\jobs.json"
-$ExistingNames = @{}
+$ExistingJobsByName = @{}
 if (Test-Path $JobsJsonPath) {
     try {
         $Parsed = Get-Content -Path $JobsJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($j in ($Parsed.jobs)) {
-            if ($j.name) { $ExistingNames[$j.name] = $true }
+            if ($j.name) { $ExistingJobsByName[$j.name] = $j.id }
         }
     } catch {}
 }
 
 $NoAgentJobs = @(
-    @{ Name = "warehouse-autopilot";         Schedule = "*/30 8-20 * * *"; Script = "warehouse_drive_job.py" }
-    @{ Name = "warehouse-inbox-watch";       Schedule = "*/10 9-20 * * *"; Script = "warehouse_watch_job.py" }
+    @{ Name = "warehouse-autopilot";         Schedule = "0 9-19 * * *";  Script = "warehouse_drive_job.py" }
+    @{ Name = "warehouse-inbox-watch";       Schedule = "*/20 9-20 * * *"; Script = "warehouse_watch_job.py" }
     @{ Name = "warehouse-health-watchdog";   Schedule = "*/15 * * * *";    Script = "warehouse_watchdog_job.py" }
     @{ Name = "warehouse-harness2-optimize"; Schedule = "30 18 * * *";     Script = "warehouse_harness_opt_job.py" }
 )
 
 foreach ($job in $NoAgentJobs) {
-    if ($ExistingNames.ContainsKey($job.Name)) {
-        Write-Host "  [SKIP] $($job.Name) already exists." -ForegroundColor Yellow
-        continue
+    if ($ExistingJobsByName.ContainsKey($job.Name)) {
+        if ($ForceUpdate) {
+            Write-Host "  [UPDATE] Removing existing $($job.Name) to apply new schedule ($($job.Schedule))" -ForegroundColor Cyan
+            & hermes -p $Profile cron remove $ExistingJobsByName[$job.Name]
+        } else {
+            Write-Host "  [SKIP] $($job.Name) already exists (pass -ForceUpdate to refresh schedule)." -ForegroundColor Yellow
+            continue
+        }
     }
     Write-Host "  [ADD]  $($job.Name) ($($job.Schedule))" -ForegroundColor Green
     & hermes -p $Profile cron create $job.Schedule `
@@ -156,9 +162,13 @@ foreach ($job in $NoAgentJobs) {
 
 # 3. Daily Hermes Learning Agent cron (runs on qwen3.8-flash with --continuity to update MEMORY.md + daily digest)
 $LearningName = "warehouse-daily-learning"
-if ($ExistingNames.ContainsKey($LearningName)) {
-    Write-Host "  [SKIP] $LearningName already exists." -ForegroundColor Yellow
+if ($ExistingJobsByName.ContainsKey($LearningName) -and (-not $ForceUpdate)) {
+    Write-Host "  [SKIP] $LearningName already exists (pass -ForceUpdate to refresh)." -ForegroundColor Yellow
 } else {
+    if ($ExistingJobsByName.ContainsKey($LearningName)) {
+        Write-Host "  [UPDATE] Removing existing $LearningName..." -ForegroundColor Cyan
+        & hermes -p $Profile cron remove $ExistingJobsByName[$LearningName]
+    }
     Write-Host "  [ADD]  $LearningName (0 19 * * * - Hermes agent daily learning)" -ForegroundColor Green
     $LearningPrompt = @"
 Run the daily Warehouse Agent learning and memory review in $ProjectRootSlash (READ-ONLY on Alibaba - do NOT send any messages):

@@ -11,6 +11,12 @@ from warehouse_state import is_cooldown_active
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_PLAYBOOK = BASE_DIR / "docs" / "learned_playbook.md"
 MAX_REPLY_CHARS = 900
+MAX_INITIAL_RFQ_CHARS = 3500
+
+_INITIAL_RFQ_BLOCKED_WORDS_RE = re.compile(
+    r"\b(?:whatsapp|wechat|viber|telegram|skype|external\s+email)\b",
+    re.I,
+)
 
 _BENCHMARK_COMPANY_TOKENS = (
     "sherry",
@@ -211,12 +217,18 @@ def has_quote_attachment(attachments: list[dict[str, Any]] | None, text: str = "
     return False
 
 
-def validate_outbound_reply(text: str) -> tuple[bool, str]:
+def is_account_restricted_url(url: str) -> bool:
+    """True when Alibaba redirects to an account appeal / restriction page."""
+    u = (url or "").lower()
+    return "disable_account" in u or "account_appeal" in u or "punish" in u
+
+
+def validate_outbound_reply(text: str, *, max_chars: int = MAX_REPLY_CHARS) -> tuple[bool, str]:
     txt = (text or "").strip()
     if not txt:
         return False, "empty reply"
-    if len(txt) > MAX_REPLY_CHARS:
-        return False, f"reply exceeds max length ({len(txt)} > {MAX_REPLY_CHARS})"
+    if len(txt) > max_chars:
+        return False, f"reply exceeds max length ({len(txt)} > {max_chars})"
     if "```" in txt or "<tool_call>" in txt.lower():
         return False, "malformed markdown/tool artifact in reply"
 
@@ -236,6 +248,28 @@ def validate_outbound_reply(text: str) -> tuple[bool, str]:
         host = (urllib.parse.urlparse(raw_url).hostname or "").lower()
         if not host or not (host == "alibaba.com" or host.endswith(".alibaba.com")):
             return False, f"blocked off-platform external URL ({host or raw_url})"
+
+    return True, ""
+
+
+def validate_initial_rfq(text: str, *, require_core_specs: bool = True) -> tuple[bool, str]:
+    """Validate an initial cold RFQ inquiry (blocks benchmark leaks, contacts, and messaging-app keywords)."""
+    ok, err = validate_outbound_reply(text, max_chars=MAX_INITIAL_RFQ_CHARS)
+    if not ok:
+        return False, err
+
+    txt = (text or "").strip()
+    if _INITIAL_RFQ_BLOCKED_WORDS_RE.search(txt):
+        return False, "blocked messaging-app/off-platform keyword in initial RFQ"
+
+    if require_core_specs:
+        low = txt.lower()
+        has_size = ("18.5" in low and "64" in low) or "1,184" in low or "1184" in low
+        has_wind = "75" in low
+        has_steel = "q355b" in low
+        has_platform = "alibaba" in low
+        if not (has_size and has_wind and has_steel and has_platform):
+            return False, "initial RFQ missing required warehouse specs or Alibaba-only note"
 
     return True, ""
 

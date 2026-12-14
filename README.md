@@ -18,6 +18,8 @@ Background Alibaba steel-structure warehouse sourcing & learning automation runn
 
 ## Quick Commands (PowerShell in this folder)
 
+- **Easiest way:** Double-click `run_automation.bat` (interactive menu) or `start_warehouse_agent.bat` (startup check). CLI shortcuts also work: `.\run_automation.bat start`, `drive`, `dry`, `inbox`, `status`, `logs`, `pause`, `resume`.
+
 ```powershell
 # 1. Check Chrome CDP (:9225) + CSV summary
 .\run_agent.bat status

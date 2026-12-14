@@ -36,6 +36,8 @@ if %errorlevel%==0 (
 echo.
 echo To watch live background activity:
 echo   powershell -Command "Get-Content '.\data\warehouse_live.log' -Wait"
+echo To open the interactive control panel:
+echo   run_automation.bat
 echo To pause all live sends:
 echo   echo stop ^> data\PAUSE_AUTOMATION
 echo.

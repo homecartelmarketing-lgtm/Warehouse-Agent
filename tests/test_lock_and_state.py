@@ -70,3 +70,21 @@ def test_state_corrupt_recovery_cooldown_and_reply_counts(tmp_path):
     st2 = ws.load_state(sf)
     assert st2["reply_counts_by_day"]["2026-12-11"]["cid-1"] == 2
     assert len(st2["transcripts"]) == 2
+
+
+def test_clear_cooldown_safe_protects_account_restriction():
+    st_restricted = {"pause_until": 9999999999.0, "pause_reason": "alibaba_account_restricted"}
+    cleared, msg = ws.clear_cooldown_safe(st_restricted, force=False)
+    assert cleared is False
+    assert "restricted" in msg.lower()
+    assert st_restricted["pause_reason"] == "alibaba_account_restricted"
+
+    cleared_force, _ = ws.clear_cooldown_safe(st_restricted, force=True)
+    assert cleared_force is True
+    assert st_restricted["pause_until"] == 0.0
+    assert st_restricted["pause_reason"] == ""
+
+    st_login = {"pause_until": 9999999999.0, "pause_reason": "alibaba_login_required"}
+    cleared_login, _ = ws.clear_cooldown_safe(st_login, force=False)
+    assert cleared_login is True
+    assert st_login["pause_until"] == 0.0

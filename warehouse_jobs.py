@@ -164,7 +164,12 @@ def cmd_rfq(args: argparse.Namespace) -> int:
     return 0
 
 
-def maybe_recover_login_cooldown(state: dict[str, Any], base_dir: Path = BASE_DIR, port: int = 9225) -> dict[str, Any]:
+def maybe_recover_login_cooldown(
+    state: dict[str, Any],
+    base_dir: Path = BASE_DIR,
+    port: int = 9225,
+    profile_dir: str = "",
+) -> dict[str, Any]:
     """Auto-clear a login-only cooldown once Chrome :9225 is online and signed into Alibaba."""
     if (Path(base_dir) / "data" / "PAUSE_AUTOMATION").exists():
         return state
@@ -178,7 +183,7 @@ def maybe_recover_login_cooldown(state: dict[str, Any], base_dir: Path = BASE_DI
     if not cdp_ok:
         return state
     try:
-        rc = asyncio.run(alibaba_agent.run_check_login(argparse.Namespace(port=port)))
+        rc = asyncio.run(alibaba_agent.run_check_login(argparse.Namespace(port=port, profile_dir=profile_dir)))
     except Exception:
         rc = 1
     if rc == 0:
@@ -189,7 +194,7 @@ def maybe_recover_login_cooldown(state: dict[str, Any], base_dir: Path = BASE_DI
 
 def cmd_watch(args: argparse.Namespace) -> int:
     state = warehouse_state.load_state()
-    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port)
+    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port, profile_dir=getattr(args, "profile_dir", ""))
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
     if paused and args.send and not args.ignore_pause:
         log_line("WATCH", f"Skipped live watch (paused: {why})")
@@ -239,7 +244,7 @@ def plan_send_limit(
 def cmd_drive(args: argparse.Namespace) -> int:
     """Self-driving cycle: top-up verified supplier search -> capped live RFQ batch with drawing."""
     state = warehouse_state.load_state()
-    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port)
+    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port, profile_dir=getattr(args, "profile_dir", ""))
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
     if paused:
         log_line("DRIVE", f"Skipped cycle (paused: {why})")

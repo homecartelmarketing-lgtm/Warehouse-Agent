@@ -324,7 +324,7 @@ async def run_check_login(args) -> int:
                 print('[LOGIN REQUIRED] Dedicated Chrome :9225 is NOT signed in to Alibaba yet.')
                 print('Sign in inside the Chrome :9225 window that opened (NOT your regular Chrome), then retry.')
                 return 2
-            if reason == 'alibaba_login_messenger':
+            if reason in ('alibaba_login_messenger', 'alibaba_login_reply'):
                 await cdp.goto(MESSENGER_URL, wait_s=4.5)
                 msg_url = str(await cdp.eval_js('location.href') or '')
                 if warehouse_safety.is_account_restricted_url(msg_url):
@@ -1494,7 +1494,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest='command', required=True)
 
     p_launch = sub.add_parser('launch', help='Launch dedicated Chrome profile for Alibaba login')
-    p_launch.add_argument('--profile-dir', default='')
+    p_launch.add_argument('--profile-dir', default=argparse.SUPPRESS)
 
     sub.add_parser('status', help='Check Chrome CDP status and shortlist summary')
     sub.add_parser('check-login', help='Verify dedicated Chrome :9225 is logged into Alibaba')

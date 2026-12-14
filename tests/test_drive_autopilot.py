@@ -198,6 +198,17 @@ def test_maybe_recover_login_cooldown_guards(tmp_path, monkeypatch):
     assert wj.maybe_recover_login_cooldown(restricted_state, tmp_path, 9225) is restricted_state
     assert called == []
 
+    # Must forward explicit profile_dir to run_check_login
+    seen_profiles = []
+
+    async def fake_check_profile(args):
+        seen_profiles.append(getattr(args, "profile_dir", None))
+        return 0
+
+    monkeypatch.setattr(wj.alibaba_agent, "run_check_login", fake_check_profile)
+    wj.maybe_recover_login_cooldown(login_state, tmp_path, 9225, profile_dir="C:/clean-acct")
+    assert seen_profiles == ["C:/clean-acct"]
+
 
 def test_drive_defaults_use_warmup_pacing_and_personalization(drive_env, monkeypatch):
     args = wj.build_parser().parse_args(["drive"])

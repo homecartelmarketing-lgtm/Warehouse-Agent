@@ -364,3 +364,52 @@ def test_run_rfq_uses_personalized_qwen_draft_per_supplier_and_valid_template(tm
     assert draft_calls[0][1] != draft_calls[1][1]  # rotates style_index across suppliers
     assert "Qingdao Jinggang" in filled_scripts[0]
     assert "Shandong Jigu" in filled_scripts[1]
+
+
+def test_profile_dir_flag_works_before_or_after_launch_subcommand():
+    a1 = aa.build_parser().parse_args(["--profile-dir", "C:/clean-profile", "launch"])
+    assert a1.profile_dir == "C:/clean-profile"
+    a2 = aa.build_parser().parse_args(["launch", "--profile-dir", "C:/clean-profile-2"])
+    assert a2.profile_dir == "C:/clean-profile-2"
+
+
+def test_check_login_also_verifies_messenger_for_reply_cooldown(monkeypatch):
+    import argparse
+    import asyncio
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_lock(*a, **kw):
+        yield True
+
+    visited = []
+
+    class FakeCDP:
+        def __init__(self, ws_url):
+            self._cur = ""
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def goto(self, url, wait_s=4.0):
+            visited.append(url)
+            self._cur = "https://login.alibaba.com/" if "messenger.htm" in url else "https://i.alibaba.com/"
+
+        async def eval_js(self, expr):
+            return self._cur
+
+    st = {"pause_until": 9999999999.0, "pause_reason": "alibaba_login_reply"}
+    saved = []
+    monkeypatch.setattr(aa.warehouse_lock, "cdp_lock", fake_lock)
+    monkeypatch.setattr(aa, "ensure_chrome_online", lambda *a, **kw: {"webSocketDebuggerUrl": "ws://fake"})
+    monkeypatch.setattr(aa, "CDPSession", FakeCDP)
+    monkeypatch.setattr(aa.warehouse_state, "load_state", lambda *a, **kw: dict(st))
+    monkeypatch.setattr(aa.warehouse_state, "save_state", lambda s: saved.append(dict(s)))
+
+    rc = asyncio.run(aa.run_check_login(argparse.Namespace(port=9225, profile_dir="")))
+    assert rc == 2
+    assert any("messenger.htm" in u for u in visited)
+    assert saved == []

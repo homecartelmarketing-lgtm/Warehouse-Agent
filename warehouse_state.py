@@ -71,6 +71,20 @@ def is_cooldown_active(state: dict[str, Any], now: float | None = None) -> tuple
     return False, ""
 
 
+def clear_cooldown_safe(state: dict[str, Any], *, force: bool = False) -> tuple[bool, str]:
+    """Clear cooldown unless a 24h account restriction lock is active (requires force=True)."""
+    reason = str(state.get("pause_reason") or "")
+    if reason == "alibaba_account_restricted" and not force:
+        return (
+            False,
+            "Refused to clear alibaba_account_restricted lock automatically. "
+            "Switch to a clean Chrome profile (ALIBABA_CHROME_PROFILE) or resolve the appeal first, then pass force=True.",
+        )
+    state["pause_until"] = 0.0
+    state["pause_reason"] = ""
+    return True, f"Cleared cooldown ({reason or 'none'})."
+
+
 def daily_reply_count(state: dict[str, Any], cid: str, day: str) -> int:
     by_day = state.setdefault("reply_counts_by_day", {})
     return int(by_day.get(day, {}).get(cid, 0))

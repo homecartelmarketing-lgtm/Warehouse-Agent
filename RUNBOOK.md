@@ -1,6 +1,6 @@
 # Warehouse Agent — Operational Runbook & Continuous-Run SOP
 
-Detailed operational reference for `C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent`. Load this whenever running continuous sourcing/RFQ batches, handling Alibaba errors/CAPTCHAs, replying to supplier technical questions in Alibaba Message Center, or logging returned quotes.
+Detailed operational reference for the Warehouse Agent project folder (run all commands from the project root). Load this whenever running continuous sourcing/RFQ batches, handling Alibaba errors/CAPTCHAs, replying to supplier technical questions in Alibaba Message Center, or logging returned quotes.
 
 ---
 
@@ -11,17 +11,17 @@ When the user gives a direct natural-language order (e.g. *"maghanap ka ng 5 war
 1. **Find + Send Local Drawing in 1 Step (`auto`):**
    ```bash
    # Dry-run first (searches verified Alibaba factories + fills Contact Supplier + attaches local drawing; add --send --yes to send live)
-   bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" auto --query "steel structure warehouse" --pages 1 --max-profiles 5 --limit 5 --drawing "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/assets/warehouse_drawing.png"
+   bash ./run_agent.sh auto --query "steel structure warehouse" --pages 1 --max-profiles 5 --limit 5 --drawing "./assets/warehouse_drawing.png"
    ```
    - Supports any user-provided local drawing image/CAD file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.dwg`, `.dxf`) via `--drawing`. Quotation/benchmark PDFs (e.g. Sherry's `reference_quotation.pdf`) are hard-blocked.
    - Add `--no-llm` when running deterministic screening without calling Qwen API.
 2. **Converse / Follow Up in Alibaba Message Center (`inbox` + `reply`):**
    ```bash
    # Scan Alibaba Message Center, extract text USD/ton quotes into CSV, and draft Q&A replies (add --send to reply live; --no-llm for read-only)
-   bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" inbox --limit 15
+   bash ./run_agent.sh inbox --limit 15
 
    # Direct reply to a specific supplier thread (with optional local drawing re-attachment; add --send to click Send)
-   bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" reply --company "Senwang" --message "Confirmed: 18.5m x 64.0m (1,184 m2), 10m clear base, 75 m/s wind. Please send itemized FOB USD/ton breakdown here on Alibaba."
+   bash ./run_agent.sh reply --company "Senwang" --message "Confirmed: 18.5m x 64.0m (1,184 m2), 10m clear base, 75 m/s wind. Please send itemized FOB USD/ton breakdown here on Alibaba."
    ```
 
 ### Autopilot Mode (fully automatic: maghanap -> i-message ang drawing -> reply)
@@ -49,7 +49,7 @@ Built-in guardrails (do not remove):
 - **Kill switch:** create `data/PAUSE_AUTOMATION` (any content) -> every `drive` / `watch` / `rfq` cycle skips live sends. Delete it to resume.
 - **Browser lock:** `cdp_lock('search'|'rfq'|'inbox', wait_seconds=30)` serializes cycles on Chrome `:9225` so cron jobs never fight over the same tab.
 
-Active schedule (Hermes cron, script-only `no_agent`): `warehouse-autopilot` (`*/30 8-20 * * *`, `scripts/warehouse_drive_job.py`) does discovery + messaging; `warehouse-inbox-watch` (every 10 min, 09:00-20:00) auto-answers supplier questions on Alibaba Message Center; `warehouse-health-watchdog` (every 15 min) snapshots `:9225` + CSV counts; `warehouse-harness2-optimize` 18:30; `warehouse-daily-learning` 19:00. `warehouse-harvest` and `warehouse-rfq-send` are PAUSED because `drive` supersedes them (they had no daily cap and no duplicate guard).
+Active schedule (Hermes cron, script-only `no_agent`): `warehouse-autopilot` (`0 9-19 * * *`, `scripts/warehouse_drive_job.py`, warm-up capped at 2/batch, 5/day, 45s delay) does discovery + messaging; `warehouse-inbox-watch` (`*/20 9-20 * * *`, every 20 min) auto-answers supplier questions on Alibaba Message Center; `warehouse-health-watchdog` (every 15 min) snapshots `:9225` + CSV counts; `warehouse-harness2-optimize` 18:30; `warehouse-daily-learning` 19:00. `warehouse-harvest` and `warehouse-rfq-send` are PAUSED because `drive` supersedes them (they had no daily cap and no duplicate guard).
 
 ### Step-by-Step State Machine
 
@@ -57,14 +57,14 @@ Follow this deterministic decision table on every run so a fresh Hermes/Qwen ses
 
 | Step | Check / Condition | Action | Next State |
 |---|---|---|---|
-| **1. Preflight** | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" status` | Check Chrome CDP `:9225` + `suppliers_shortlist.csv` | If `ONLINE` -> Step 2; if `OFFLINE` -> run `launch` and **STOP** (wait for Alibaba login) |
+| **1. Preflight** | Run `bash ./run_agent.sh status` | Check Chrome CDP `:9225` + `suppliers_shortlist.csv` | If `ONLINE` -> Step 2; if `OFFLINE` -> run `launch` and **STOP** (wait for Alibaba login) |
 | **2. Login Check** | Tab URL is `login.alibaba.com` or prompts Sign In | Do NOT bypass login | **STOP** and ask user to sign in inside Chrome `:9225` |
 | **3. Asset Check** | Verify `assets/warehouse_drawing.png` + `rfq_template.txt` exist | Abort if missing | If present -> Step 4; if missing -> **STOP** and notify user |
 | **4. Pipeline Check** | Count `Pending` rows in target Tier (`Tier 1` first, then `Tier 2`) | If `Pending >= target` -> Step 5; if `Pending < target` and search is authorized -> run `search` (Step 4b) | Proceed or top up |
-| **4b. Search Top-Up** | Need more verified manufacturers | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" search --query "<next query>" --pages 2 --max-profiles 10 --tier "Tier 2"` | Deduplicated rows appended to CSV -> Step 5 (or **STOP** if CAPTCHA) |
-| **5. Dry-Run Gate** | First run after editing `rfq_template.txt` or replacing `warehouse_drawing.png`, OR live send not yet approved | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" rfq --tier "Tier 1" --limit 1` | Inspect output (`Attached file: warehouse_drawing.png`). If live send NOT approved -> **STOP** for user check |
-| **6. Live Send Batch** | User explicitly approved live send / continuous run | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" rfq --tier "<Tier>" --limit 5 --send --yes --delay 8` | Sends up to 5 per batch, writes `Sent` + `Date_Sent` to CSV after each supplier |
-| **7. Post-Batch Audit** | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" status` | Confirm `Sent`, `Sent (Verify)`, `Pending` counts | Report summary in Taglish; stop if batch complete or CAPTCHA hit |
+| **4b. Search Top-Up** | Need more verified manufacturers | Run `bash ./run_agent.sh search --query "<next query>" --pages 2 --max-profiles 10 --tier "Tier 2"` | Deduplicated rows appended to CSV -> Step 5 (or **STOP** if CAPTCHA) |
+| **5. Dry-Run Gate** | First run after editing `rfq_template.txt` or replacing `warehouse_drawing.png`, OR live send not yet approved | Run `bash ./run_agent.sh rfq --tier "Tier 1" --limit 1` | Inspect output (`Attached file: warehouse_drawing.png`). If live send NOT approved -> **STOP** for user check |
+| **6. Live Send Batch** | User explicitly approved live send / continuous run | Run `bash ./run_agent.sh rfq --tier "<Tier>" --limit 5 --send --yes --delay 8` | Sends up to 5 per batch, writes `Sent` + `Date_Sent` to CSV after each supplier |
+| **7. Post-Batch Audit** | Run `bash ./run_agent.sh status` | Confirm `Sent`, `Sent (Verify)`, `Pending` counts | Report summary in Taglish; stop if batch complete or CAPTCHA hit |
 
 ### Batching & Anti-Spam Cadence
 - **Max per CLI invocation:** `--limit 5` (never fire 20+ inquiries in one unmonitored burst).
@@ -102,13 +102,13 @@ Use these queries sequentially when running `run_agent.bat search` so continuous
 
 | Symptom | Root Cause | Exact Recovery Action |
 |---|---|---|
-| `Chrome CDP: OFFLINE on port 9225` | Dedicated Chrome window is closed | Run `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" launch`, wait 5s, check `status`. Ask user to sign in if redirected to `login.alibaba.com`. |
+| `Chrome CDP: OFFLINE on port 9225` | Dedicated Chrome window is closed | Run `bash ./run_agent.sh launch`, wait 5s, check `status`. Ask user to sign in if redirected to `login.alibaba.com`. |
 | Redirected to `login.alibaba.com` | Alibaba buyer session expired | **STOP.** Ask user to sign in manually in the Chrome `:9225` window. Never enter passwords via script. |
 | `CAPTCHA detected` / `drag the slider` | Alibaba anti-bot rate check | **STOP immediately.** All prior rows are already saved to `suppliers_shortlist.csv`. Ask user to solve the slider in Chrome `:9225`, wait 2–3 minutes, then resume (already-`Sent` rows are skipped automatically). |
 | `Outreach_Status = Sent (Verify)` | Click succeeded but confirmation banner text differed | Open Alibaba Message Center (`https://message.alibaba.com/message/default.htm`) in Chrome `:9225` and confirm if the message appeared in Sent/Conversations before retrying. Never blindly pass `--include-non-pending`. |
 | `File input not found on page` | Alibaba changed Contact Supplier DOM or page didn't finish loading | Re-run a `--limit 1` dry-run and inspect `input[type=file]` in Chrome `:9225`; do NOT send without `warehouse_drawing.png` confirmed in DOM (`span.ui2-file-name`). |
 | `ERROR: Attachment blocked by safety policy` | Non-allowlisted file passed to `--attachment` | Only `assets/warehouse_drawing.png` is allowed. Never pass `reference_quotation.pdf`. |
-| `'C:\Users\User\Desktop\Warehouse' is not recognized` or `syntax error near unexpected token '&'` | Calling `run_agent.bat` from git-bash with quoted spaced args (`cmd.exe /c` strips quotes) or using PowerShell `&` | Always invoke `bash "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/run_agent.sh" <subcommand>` inside Hermes git-bash `terminal`. |
+| `'...Desktop\Warehouse' is not recognized` or `syntax error near unexpected token '&'` | Calling `run_agent.bat` from git-bash with quoted spaced args (`cmd.exe /c` strips quotes) or using PowerShell `&` | Always invoke `bash ./run_agent.sh <subcommand>` from the project root inside Hermes git-bash `terminal`. |
 
 ---
 
@@ -150,7 +150,7 @@ Please also confirm your design wind speed (75 m/s) and paint/shot-blast spec (S
 ## 5. Quote Logging & Apples-to-Apples Benchmarking SOP
 
 When a supplier sends a quote in Alibaba Message Center:
-1. Extract and fill these exact columns in `C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent/suppliers_shortlist.csv`:
+1. Extract and fill these exact columns in `./suppliers_shortlist.csv`:
    - `Outreach_Status`: change from `Sent` -> `Quoted` (or `Replied - Clarifying` if waiting for itemized tonnage)
    - `Q355B_USD_per_Ton`: Ex-Works welded H-steel Q355B rate (`$/T`)
    - `Total_Steel_Tons`: Base warehouse steel frame tonnage (excluding optional mezzanines & cladding)
@@ -201,6 +201,6 @@ hermes -p warehouse-agent --oneshot "Approved for live send: run preflight, then
 hermes -p warehouse-agent cron create "0 10 * * *" \
   --name "warehouse-sourcing-daily-check" \
   --skill warehouse-sourcing \
-  --workdir "C:/Users/Enduser/Desktop/Warehouse Agent/Warehouse Agent" \
+  --workdir "." \
   "Follow AGENTS.md and RUNBOOK.md: run preflight status on Chrome :9225; if online and Pending verified factories < 10, run 1 search batch (1 page, max 5 profiles) using the next unused keyword in RUNBOOK.md. Do NOT click live Send unless explicitly authorized. Report status in short Taglish."
 ```

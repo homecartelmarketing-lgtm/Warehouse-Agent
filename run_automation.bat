@@ -26,7 +26,7 @@ if exist "%~dp0data\PAUSE_AUTOMATION" (
 ) else (
     echo [STATUS] Kill Switch: ACTIVE ^(live sends allowed when logged in^)
 )
-"%PY_EXE%" -c "import warehouse_state, warehouse_safety; st = warehouse_state.load_state(); cd, why = warehouse_safety.is_cooldown_active(st); print('[STATUS] Cooldown: ' + why + ' (choose [8] after signing in)' if cd else '[STATUS] Cooldown: none')"
+"%PY_EXE%" -c "import warehouse_state; st = warehouse_state.load_state(); cd, why = warehouse_state.is_cooldown_active(st); print('[STATUS] Cooldown: ' + why + ' (choose [8] after signing in)' if cd else '[STATUS] Cooldown: none')"
 echo.
 echo   1. Launch Chrome :9225 ^& Check Status / Alibaba Login
 echo   2. Run Autopilot LIVE Now ^(search top-up + send up to 2 RFQs, 5/day^)
@@ -55,19 +55,52 @@ goto :menu
 
 :dispatch_arg
 set "CMD=%~1"
-if /I "%CMD%"=="start" (call :do_start & exit /b %errorlevel%)
-if /I "%CMD%"=="drive" (call :do_drive & exit /b %errorlevel%)
-if /I "%CMD%"=="dry" (call :do_dry & exit /b %errorlevel%)
-if /I "%CMD%"=="inbox" (call :do_inbox & exit /b %errorlevel%)
-if /I "%CMD%"=="inbox-dry" (call :do_inbox_dry & exit /b %errorlevel%)
-if /I "%CMD%"=="status" (call :do_status & exit /b %errorlevel%)
-if /I "%CMD%"=="logs" (call :do_logs & exit /b %errorlevel%)
-if /I "%CMD%"=="pause" (call :do_pause & exit /b %errorlevel%)
-if /I "%CMD%"=="resume" (call :do_resume & exit /b %errorlevel%)
-if /I "%CMD%"=="clear-cooldown" (call :do_clear_cooldown & exit /b %errorlevel%)
-if /I "%CMD%"=="hermes" (call :do_hermes & exit /b %errorlevel%)
+if /I "%CMD%"=="start" (
+    call :do_start
+    goto :eof
+)
+if /I "%CMD%"=="drive" (
+    call :do_drive
+    goto :eof
+)
+if /I "%CMD%"=="dry" (
+    call :do_dry
+    goto :eof
+)
+if /I "%CMD%"=="inbox" (
+    call :do_inbox
+    goto :eof
+)
+if /I "%CMD%"=="inbox-dry" (
+    call :do_inbox_dry
+    goto :eof
+)
+if /I "%CMD%"=="status" (
+    call :do_status
+    goto :eof
+)
+if /I "%CMD%"=="logs" (
+    call :do_logs
+    goto :eof
+)
+if /I "%CMD%"=="pause" (
+    call :do_pause
+    goto :eof
+)
+if /I "%CMD%"=="resume" (
+    call :do_resume
+    goto :eof
+)
+if /I "%CMD%"=="clear-cooldown" (
+    call :do_clear_cooldown "%~2"
+    goto :eof
+)
+if /I "%CMD%"=="hermes" (
+    call :do_hermes
+    goto :eof
+)
 echo Unknown command: %CMD%
-echo Usage: run_automation.bat [start^|drive^|dry^|inbox^|inbox-dry^|status^|logs^|pause^|resume^|clear-cooldown^|hermes]
+echo Usage: run_automation.bat [start^|drive^|dry^|inbox^|inbox-dry^|status^|logs^|pause^|resume^|clear-cooldown [--force]^|hermes]
 exit /b 1
 
 :do_start
@@ -130,11 +163,17 @@ exit /b 0
 :do_resume
 if exist "%~dp0data\PAUSE_AUTOMATION" del /f /q "%~dp0data\PAUSE_AUTOMATION"
 call :do_clear_cooldown
+if errorlevel 2 (
+    echo [RESUMED] Removed PAUSE_AUTOMATION, but account restriction cooldown remains active.
+    exit /b 2
+)
 echo [RESUMED] Live outbound sends are enabled.
 exit /b 0
 
 :do_clear_cooldown
-"%PY_EXE%" -c "import warehouse_state; s = warehouse_state.load_state(); s['pause_until'] = 0.0; s['pause_reason'] = ''; warehouse_state.save_state(s); print('[OK] Cleared login/CAPTCHA cooldown in data/warehouse_state.json.')"
+set "FORCE_FLAG=False"
+if /I "%~1"=="--force" set "FORCE_FLAG=True"
+"%PY_EXE%" -c "import sys, warehouse_state; s = warehouse_state.load_state(); ok, msg = warehouse_state.clear_cooldown_safe(s, force=%FORCE_FLAG%); warehouse_state.save_state(s) if ok else None; print(('[OK] ' if ok else '[LOCKED] ') + msg); sys.exit(0 if ok else 2)"
 exit /b %errorlevel%
 
 :do_hermes

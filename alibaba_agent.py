@@ -29,6 +29,7 @@ from pathlib import Path
 
 import warehouse_llm
 import warehouse_lock
+import warehouse_proxy
 import warehouse_safety
 import warehouse_state
 
@@ -123,8 +124,28 @@ def _spawn_detached_chrome(cmd: list[str]) -> None:
     subprocess.Popen(cmd, **kwargs)
 
 
+def _build_chrome_launch_cmd(
+    chrome: str,
+    profile_dir: Path,
+    port: int,
+    start_url: str,
+    proxy_bridge_url: str | None = None,
+) -> list[str]:
+    cmd = [
+        chrome,
+        f'--user-data-dir={profile_dir}',
+        f'--remote-debugging-port={port}',
+        '--no-first-run',
+        '--no-default-browser-check',
+    ]
+    cmd.extend(warehouse_proxy.build_chrome_proxy_flags(proxy_bridge_url))
+    cmd.append(start_url)
+    return cmd
+
+
 def ensure_chrome_online(port: int, profile_dir: Path | None = None, wait_s: float = 6.0) -> dict:
     """Return an active Chrome tab on `port`, auto-launching dedicated Chrome if offline."""
+    bridge_url, masked_upstream = warehouse_proxy.ensure_proxy_bridge_running(base_dir=BASE_DIR)
     try:
         return get_active_tab(port)
     except Exception:
@@ -132,15 +153,10 @@ def ensure_chrome_online(port: int, profile_dir: Path | None = None, wait_s: flo
     pdir = Path(profile_dir) if profile_dir else resolve_profile_dir()
     pdir.mkdir(parents=True, exist_ok=True)
     chrome = find_chrome_exe()
-    cmd = [
-        chrome,
-        f'--user-data-dir={pdir}',
-        f'--remote-debugging-port={port}',
-        '--no-first-run',
-        '--no-default-browser-check',
-        'https://www.alibaba.com/',
-    ]
+    cmd = _build_chrome_launch_cmd(chrome, pdir, port, 'https://www.alibaba.com/', proxy_bridge_url=bridge_url)
     _spawn_detached_chrome(cmd)
+    if bridge_url:
+        print(f'[Auto-Launch] Proxy bridge active: {bridge_url} -> {masked_upstream}')
     print(f'[Auto-Launch] Chrome was offline; launched dedicated Alibaba Chrome on port {port}...')
     import time
     deadline = time.time() + wait_s
@@ -282,9 +298,12 @@ def save_csv(csv_path: Path, rows: list[dict]):
 
 
 def cmd_launch(args):
+    bridge_url, masked_upstream = warehouse_proxy.ensure_proxy_bridge_running(base_dir=BASE_DIR)
     try:
         ver = cdp_get_json(args.port, '/json/version', timeout=1.5)
         print(f'Chrome CDP is already running on port {args.port}: {ver.get("Browser")}')
+        if bridge_url:
+            print(f'Proxy bridge: ONLINE ({bridge_url} -> {masked_upstream})')
         return
     except Exception:
         pass
@@ -292,16 +311,11 @@ def cmd_launch(args):
     chrome = find_chrome_exe()
     profile_dir = resolve_profile_dir(getattr(args, 'profile_dir', None))
     profile_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        chrome,
-        f'--user-data-dir={profile_dir}',
-        f'--remote-debugging-port={args.port}',
-        '--no-first-run',
-        '--no-default-browser-check',
-        'https://i.alibaba.com/',
-    ]
+    cmd = _build_chrome_launch_cmd(chrome, profile_dir, args.port, 'https://i.alibaba.com/', proxy_bridge_url=bridge_url)
     _spawn_detached_chrome(cmd)
     print(f'Launched Chrome on port {args.port} with profile: {profile_dir}')
+    if bridge_url:
+        print(f'Proxy bridge: ONLINE ({bridge_url} -> {masked_upstream})')
     print('Log in to your Alibaba account in that window, then run `status`, `search`, or `rfq`.')
 
 
@@ -355,6 +369,16 @@ def cmd_status(args):
             print('[ACTION NEEDED] Chrome is on Alibaba login — sign in inside that window before live sends.')
     except Exception as e:
         print(f'Chrome CDP: OFFLINE on port {args.port} ({e})')
+
+    raw_proxy = warehouse_proxy.resolve_proxy_url(base_dir=BASE_DIR)
+    if raw_proxy:
+        try:
+            pcfg = warehouse_proxy.parse_proxy_url(raw_proxy)
+            bport = warehouse_proxy.resolve_bridge_port(base_dir=BASE_DIR)
+            up = warehouse_proxy.is_bridge_listening(bport)
+            print(f'Proxy Bridge: {"ONLINE" if up else "OFFLINE"} (http://127.0.0.1:{bport} -> {pcfg.masked_display()})')
+        except Exception as exc:
+            print(f'Proxy Bridge: CONFIG ERROR ({exc})')
 
     csv_path = Path(args.csv)
     rows = load_csv(csv_path)

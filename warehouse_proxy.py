@@ -164,19 +164,30 @@ def _terminate_pid(pid: int) -> None:
 
 
 def _spawn_detached_bridge(port: int, base_dir: Path) -> None:
+    exe = Path(sys.executable)
+    if sys.platform == 'win32':
+        pythonw = exe.with_name('pythonw.exe')
+        if pythonw.exists():
+            exe = pythonw
     cmd = [
-        sys.executable,
+        str(exe),
         str(Path(__file__).resolve()),
         'serve',
         '--port', str(port),
         '--base-dir', str(base_dir),
     ]
-    kwargs: dict = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    kwargs: dict = {
+        'stdin': subprocess.DEVNULL,
+        'stdout': subprocess.DEVNULL,
+        'stderr': subprocess.DEVNULL,
+    }
     if sys.platform == 'win32':
+        # Note: DETACHED_PROCESS and CREATE_NO_WINDOW are mutually exclusive on Windows;
+        # pythonw.exe has no console window and DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # ensures closing run_automation.bat never kills the background proxy bridge.
         kwargs['creationflags'] = (
             getattr(subprocess, 'DETACHED_PROCESS', 0)
             | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-            | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         )
         kwargs['close_fds'] = True
     subprocess.Popen(cmd, **kwargs)
@@ -358,6 +369,8 @@ async def start_bridge_server(
 
 
 async def _serve_forever(cfg: ProxyConfig, port: int, base_dir: Path) -> None:
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, _ctx: None)
     server = await start_bridge_server(cfg, host=DEFAULT_BRIDGE_HOST, port=port)
     _save_bridge_state(
         {

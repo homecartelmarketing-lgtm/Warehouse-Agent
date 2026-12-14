@@ -37,9 +37,10 @@ echo   6. Watch Live Background Cron Log ^(Ctrl+C to stop^)
 echo   7. Pause / Resume Live Sends ^(toggle PAUSE_AUTOMATION^)
 echo   8. Clear Login / CAPTCHA Cooldown ^(after solving in Chrome^)
 echo   9. Open Interactive Hermes Agent ^(hermes -p warehouse-agent^)
+echo   D. Open Local Operations Dashboard ^(http://127.0.0.1:8787^)
 echo   0. Exit
 echo.
-set /p "CHOICE=Choose an option [0-9]: "
+set /p "CHOICE=Choose an option [0-9, D]: "
 
 if "%CHOICE%"=="1" (call :do_start & pause & goto :menu)
 if "%CHOICE%"=="2" (call :do_drive & pause & goto :menu)
@@ -50,6 +51,7 @@ if "%CHOICE%"=="6" (call :do_logs & goto :menu)
 if "%CHOICE%"=="7" (call :do_toggle_pause & pause & goto :menu)
 if "%CHOICE%"=="8" (call :do_clear_cooldown & pause & goto :menu)
 if "%CHOICE%"=="9" (call :do_hermes & goto :menu)
+if /I "%CHOICE%"=="D" (call :do_dashboard & goto :menu)
 if "%CHOICE%"=="0" exit /b 0
 goto :menu
 
@@ -99,8 +101,12 @@ if /I "%CMD%"=="hermes" (
     call :do_hermes
     goto :eof
 )
+if /I "%CMD%"=="dashboard" (
+    call :do_dashboard
+    goto :eof
+)
 echo Unknown command: %CMD%
-echo Usage: run_automation.bat [start^|drive^|dry^|inbox^|inbox-dry^|status^|logs^|pause^|resume^|clear-cooldown [--force]^|hermes]
+echo Usage: run_automation.bat [start^|drive^|dry^|inbox^|inbox-dry^|status^|logs^|pause^|resume^|clear-cooldown [--force]^|hermes^|dashboard]
 exit /b 1
 
 :do_start
@@ -184,4 +190,8 @@ if errorlevel 1 (
     exit /b 1
 )
 hermes -p warehouse-agent
+exit /b %errorlevel%
+
+:do_dashboard
+call "%~dp0open_dashboard.bat"
 exit /b %errorlevel%

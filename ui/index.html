@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warehouse Agent — Manila Dispatch</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Operations Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <path d="M3 12.5L14 5L25 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M5.5 11.5V23H22.5V11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M5.5 16.5H22.5M11 16.5V23M17 16.5V23" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <div class="brand-copy">
+          <h1 class="brand-title">Warehouse Agent</h1>
+          <span class="brand-scope">18.5m × 64.0m Steel Sourcing · Manila (+08:00)</span>
+        </div>
+      </div>
+
+      <div class="health-strip" role="status" aria-live="polite">
+        <span class="pill" id="pill-chrome" title="Dedicated Alibaba Chrome CDP">
+          <span class="dot"></span>
+          <span class="pill-label">Chrome :9225</span>
+          <strong class="pill-value" id="val-chrome">Checking</strong>
+        </span>
+        <span class="pill" id="pill-hermes" title="Hermes cron scheduler heartbeat">
+          <span class="dot"></span>
+          <span class="pill-label">Hermes</span>
+          <strong class="pill-value" id="val-hermes">Checking</strong>
+        </span>
+        <span class="pill" id="pill-network" title="Alibaba browser network route">
+          <span class="dot"></span>
+          <span class="pill-label">Route</span>
+          <strong class="pill-value" id="val-network">Direct</strong>
+        </span>
+        <span class="pill" id="pill-quota" title="Daily warm-up RFQ send cap">
+          <span class="pill-label">Today</span>
+          <strong class="pill-value mono" id="val-quota">0 / 5</strong>
+        </span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-icon" id="btn-theme" title="Toggle light or dark theme" aria-label="Toggle theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-kill" id="btn-toggle-pause">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
+          </svg>
+          <span id="label-toggle-pause">Pause Sends</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Alert Banner (Only visible when paused, login needed, or restricted) -->
+    <section class="alert-banner hidden" id="alert-banner" role="alert">
+      <div class="alert-body">
+        <svg class="alert-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+        <div>
+          <strong id="alert-title">Automation paused</strong>
+          <p id="alert-detail"></p>
+        </div>
+      </div>
+      <div class="alert-actions" id="alert-actions"></div>
+    </section>
+
+    <main class="main-grid">
+      <!-- Primary Panel: Next Moves & 09:00-20:00 Manila Dispatch Timeline -->
+      <section class="panel panel-schedule">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Dispatch Schedule</h2>
+            <p class="panel-sub" id="schedule-summary">Loading Hermes cron schedule…</p>
+          </div>
+          <div class="clock-readout">
+            <span class="clock-label">Manila</span>
+            <time class="mono clock-time" id="manila-clock">--:--:--</time>
+          </div>
+        </div>
+
+        <!-- Signature Element: 09:00-20:00 Day Timeline -->
+        <div class="timeline-wrap" aria-label="Daily active dispatch window from 09:00 to 20:00 Manila time">
+          <div class="timeline-legend">
+            <span><i class="swatch swatch-autopilot"></i>Autopilot (hourly 9–19)</span>
+            <span><i class="swatch swatch-inbox"></i>Inbox Watch (every 20m)</span>
+            <span><i class="swatch swatch-learn"></i>Harness² 18:30 · Digest 19:00</span>
+          </div>
+          <div class="timeline-track" id="timeline-track">
+            <div class="timeline-ticks" id="timeline-ticks"></div>
+            <div class="timeline-needle" id="timeline-needle" title="Current time"></div>
+          </div>
+          <div class="timeline-axis" id="timeline-axis"></div>
+        </div>
+
+        <!-- Live Countdown Rows -->
+        <div class="schedule-list" id="schedule-list">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+        </div>
+      </section>
+
+      <!-- Right Column: Controls + Attention Queue -->
+      <div class="side-stack">
+        <!-- Quick Controls Panel -->
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Manual Controls</h2>
+              <p class="panel-sub" id="next-target-hint">Checking next Pending fabricator…</p>
+            </div>
+            <span class="sync-stamp mono" id="last-sync">—</span>
+          </div>
+
+          <div class="control-grid">
+            <button type="button" class="btn btn-secondary" data-action="launch">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>
+              Launch Chrome :9225
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="check-login">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+              Check Alibaba Login
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="dry-drive">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              Dry-Run (1 RFQ, No Send)
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="inbox-dry">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H5.17L4 17.17V4z"/></svg>
+              Check Inbox (Read-Only)
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="inbox-live" data-confirm="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+              Reply Inbox Now (Live)
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-live-rfq" data-action="drive-live-1" data-confirm="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              Send 1 Live RFQ
+            </button>
+          </div>
+
+          <div class="job-runner hidden" id="job-runner">
+            <div class="job-runner-head">
+              <span class="job-runner-title" id="job-runner-title">Running…</span>
+              <span class="mono job-runner-status" id="job-runner-status"></span>
+            </div>
+            <pre class="job-runner-output mono" id="job-runner-output"></pre>
+          </div>
+        </section>
+
+        <!-- Attention Queue Panel -->
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Buyer Review Queue</h2>
+              <p class="panel-sub">Threads with quote PDFs or staged Harness² prompt rules</p>
+            </div>
+            <span class="count-badge mono" id="attention-badge">0</span>
+          </div>
+          <div class="attention-body" id="attention-body">
+            <div class="empty-state">All caught up. Replies needing manual review or staged playbook updates will appear here.</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- KPI Strip (Typography-driven, reconciled directly from CSV rows) -->
+      <section class="kpi-bar" aria-label="Supplier pipeline summary">
+        <div class="kpi-item">
+          <span class="kpi-label">Total Fabricators</span>
+          <span class="kpi-value mono" id="kpi-total">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">Quoted / Replied</span>
+          <span class="kpi-value mono kpi-accent" id="kpi-quoted">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">RFQs Sent</span>
+          <span class="kpi-value mono" id="kpi-sent">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">Queued Pending</span>
+          <span class="kpi-value mono" id="kpi-pending">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">Filtered Out</span>
+          <span class="kpi-value mono kpi-muted" id="kpi-skipped">0</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-label">Playbook Rules</span>
+          <span class="kpi-value mono" id="kpi-playbook">0</span>
+        </div>
+      </section>
+
+      <!-- Supplier Pipeline & Quote Comparison Table -->
+      <section class="panel panel-full">
+        <div class="panel-head panel-head-wrap">
+          <div>
+            <h2 class="panel-title">Supplier Pipeline &amp; FOB Quote Tracker</h2>
+            <p class="panel-sub">Internal benchmark row (#0) stays local-only and is never shared with suppliers.</p>
+          </div>
+          <div class="table-controls">
+            <div class="tab-group" id="filter-tabs" role="tablist" aria-label="Filter suppliers by status">
+              <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="tab" data-filter="quoted" role="tab">Quoted</button>
+              <button type="button" class="tab" data-filter="sent" role="tab">Sent</button>
+              <button type="button" class="tab" data-filter="pending" role="tab">Pending</button>
+              <button type="button" class="tab" data-filter="skipped" role="tab">Skipped</button>
+            </div>
+            <input type="search" id="search-supplier" class="search-input" placeholder="Search factory, port, audit…" aria-label="Search suppliers" />
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Supplier</th>
+                <th>Tier</th>
+                <th>FOB Port</th>
+                <th>Status</th>
+                <th>Sent</th>
+                <th class="num">Q355B $/T</th>
+                <th class="num">Tons</th>
+                <th class="num">Base FOB $</th>
+                <th class="num">All-In $/T</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="supplier-tbody">
+              <tr><td colspan="11" class="empty-cell">Loading suppliers_shortlist.csv…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Live Activity Log -->
+      <section class="panel panel-full">
+        <div class="panel-head panel-head-wrap">
+          <div>
+            <h2 class="panel-title">Live Automation Log</h2>
+            <p class="panel-sub">Recent tail of <code>data/warehouse_live.log</code> (refreshes every 5s)</p>
+          </div>
+          <div class="tab-group" id="log-filters" role="tablist" aria-label="Filter log lines">
+            <button type="button" class="tab active" data-log="ALL" role="tab" aria-selected="true">All</button>
+            <button type="button" class="tab" data-log="DRIVE" role="tab">Autopilot</button>
+            <button type="button" class="tab" data-log="WATCH" role="tab">Inbox</button>
+            <button type="button" class="tab" data-log="WATCHDOG" role="tab">Watchdog</button>
+            <button type="button" class="tab" data-log="ALERTS" role="tab">Alerts</button>
+          </div>
+        </div>
+        <div class="log-box mono" id="log-box" role="log" aria-live="off">
+          <div class="empty-state">Waiting for log entries…</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Confirmation Dialog (Native <dialog> for protected live actions) -->
+  <dialog class="modal" id="confirm-dialog">
+    <form method="dialog" class="modal-card">
+      <h3 class="modal-title" id="modal-title">Confirm Action</h3>
+      <p class="modal-body" id="modal-body"></p>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-primary" id="modal-confirm-btn">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

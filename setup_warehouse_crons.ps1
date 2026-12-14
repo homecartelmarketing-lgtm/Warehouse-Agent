@@ -84,9 +84,9 @@ cmd = [
     "drive",
     "--send",
     "--min-pending", "8",
-    "--batch", "3",
-    "--daily-cap", "12",
-    "--delay", "12",
+    "--batch", "2",
+    "--daily-cap", "5",
+    "--delay", "45",
     "--harvest-pages", "1",
     "--harvest-profiles", "6",
     "--backend", "qwen",
@@ -129,8 +129,8 @@ if (Test-Path $JobsJsonPath) {
 }
 
 $NoAgentJobs = @(
-    @{ Name = "warehouse-autopilot";         Schedule = "*/30 8-20 * * *"; Script = "warehouse_drive_job.py" }
-    @{ Name = "warehouse-inbox-watch";       Schedule = "*/10 9-20 * * *"; Script = "warehouse_watch_job.py" }
+    @{ Name = "warehouse-autopilot";         Schedule = "0 9-19 * * *";  Script = "warehouse_drive_job.py" }
+    @{ Name = "warehouse-inbox-watch";       Schedule = "*/20 9-20 * * *"; Script = "warehouse_watch_job.py" }
     @{ Name = "warehouse-health-watchdog";   Schedule = "*/15 * * * *";    Script = "warehouse_watchdog_job.py" }
     @{ Name = "warehouse-harness2-optimize"; Schedule = "30 18 * * *";     Script = "warehouse_harness_opt_job.py" }
 )

@@ -164,6 +164,62 @@ def test_drive_holds_sends_when_daily_cap_exhausted(drive_env, monkeypatch):
     assert snap["sent_now"] == 0
 
 
+def test_maybe_recover_login_cooldown_guards(tmp_path, monkeypatch):
+    import time
+
+    (tmp_path / "data").mkdir()
+    future = time.time() + 1800
+    captcha_state = {"pause_until": future, "pause_reason": "alibaba_captcha"}
+    assert wj.maybe_recover_login_cooldown(captcha_state, tmp_path, 9225) is captcha_state
+
+    login_state = {"pause_until": future, "pause_reason": "alibaba_login_messenger"}
+    monkeypatch.setattr(wj, "_probe_cdp", lambda port: (True, "Chrome"))
+    called = []
+
+    async def fake_check_ok(args):
+        called.append(args.port)
+        return 0
+
+    monkeypatch.setattr(wj.alibaba_agent, "run_check_login", fake_check_ok)
+    monkeypatch.setattr(wj.warehouse_state, "load_state", lambda *a, **k: {"pause_until": 0.0, "pause_reason": ""})
+    recovered = wj.maybe_recover_login_cooldown(login_state, tmp_path, 9225)
+    assert called == [9225]
+    assert recovered["pause_until"] == 0.0
+
+    # Never recover when PAUSE_AUTOMATION kill switch exists
+    (tmp_path / "data" / "PAUSE_AUTOMATION").write_text("stop", encoding="utf-8")
+    called.clear()
+    wj.maybe_recover_login_cooldown(login_state, tmp_path, 9225)
+    assert called == []
+
+    # Never recover when account restriction appeal cooldown is active
+    (tmp_path / "data" / "PAUSE_AUTOMATION").unlink()
+    restricted_state = {"pause_until": future, "pause_reason": "alibaba_account_restricted"}
+    assert wj.maybe_recover_login_cooldown(restricted_state, tmp_path, 9225) is restricted_state
+    assert called == []
+
+
+def test_drive_defaults_use_warmup_pacing_and_personalization(drive_env, monkeypatch):
+    args = wj.build_parser().parse_args(["drive"])
+    assert args.batch == 2
+    assert args.daily_cap == 5
+    assert args.delay == 45.0
+    assert args.no_personalize is False
+
+    day = datetime.date.today().isoformat()
+    _rows(monkeypatch, drive_env, [("Tier 2", "Pending")] * 9, day=day)
+    tmp_path, calls = drive_env
+
+    async def fake_rfq(r_args):
+        calls["rfq"].append(r_args)
+
+    monkeypatch.setattr(wj.alibaba_agent, "run_rfq", fake_rfq)
+    wj.cmd_drive(_drive_args(tmp_path, send=True, min_pending=8, batch=2, daily_cap=5))
+    assert len(calls["rfq"]) == 1
+    assert calls["rfq"][0].personalize is True
+    assert calls["rfq"][0].backend == "qwen"
+
+
 def _drive_args(base_dir, send, min_pending=8, batch=3, daily_cap=12):
     import argparse
 

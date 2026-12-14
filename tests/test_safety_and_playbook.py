@@ -129,3 +129,26 @@ def test_playbook_approved_load_and_pending_append(tmp_path):
     content = pb.read_text(encoding="utf-8")
     assert "Run 2026-12-11" in content
     assert "Ask explicitly for zinc g/m2." in content
+
+
+def test_validate_initial_rfq_and_restriction_url_detector():
+    good = (
+        "Hello Qingdao Jinggang Team, please send an itemized FOB Qingdao quote on Alibaba Message Center "
+        "for 18.5m x 64.0m (1,184 m2), 10m clear height, 75 m/s wind, Q355B H-steel main frame."
+    )
+    ok, err = safe.validate_initial_rfq(good)
+    assert ok and err == ""
+
+    # Messaging-app words must be blocked in cold initial RFQs even without phone digits
+    ok, err = safe.validate_initial_rfq(good + " We do not move to WhatsApp or WeChat.")
+    assert not ok
+    assert "keyword" in err.lower()
+
+    # Missing core warehouse specs must fail when require_core_specs=True
+    ok, err = safe.validate_initial_rfq("Hello, please quote a warehouse on Alibaba.")
+    assert not ok
+    assert "specs" in err.lower()
+
+    assert safe.is_account_restricted_url("https://login.alibaba.com/ac/disable_account_appeal.htm") is True
+    assert safe.is_account_restricted_url("https://login.alibaba.com/") is False
+    assert safe.is_account_restricted_url("https://i.alibaba.com/") is False

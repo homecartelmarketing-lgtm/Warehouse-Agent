@@ -115,6 +115,7 @@ def cmd_harvest(args: argparse.Namespace) -> int:
     log_line("HARVEST", f"Starting Alibaba verified search: query={kw!r} pages={args.pages} max_profiles={args.max_profiles}")
     s_args = argparse.Namespace(
         port=args.port,
+        profile_dir=getattr(args, "profile_dir", ""),
         csv=str(BASE_DIR / "suppliers_shortlist.csv"),
         query=kw,
         pages=args.pages,
@@ -139,6 +140,7 @@ def cmd_rfq(args: argparse.Namespace) -> int:
     log_line("RFQ", f"Running capped RFQ batch: limit={args.limit} delay={args.delay}s send={args.send}")
     r_args = argparse.Namespace(
         port=args.port,
+        profile_dir=getattr(args, "profile_dir", ""),
         csv=str(BASE_DIR / "suppliers_shortlist.csv"),
         tier=args.tier,
         company="",
@@ -148,6 +150,9 @@ def cmd_rfq(args: argparse.Namespace) -> int:
         drawing=[],
         no_attachments=False,
         delay=args.delay,
+        personalize=not getattr(args, "no_personalize", False),
+        no_llm=bool(getattr(args, "no_llm", False)),
+        backend=getattr(args, "backend", "qwen"),
         also_broadcast_rfq=False,
         include_non_pending=False,
         send=args.send,
@@ -159,8 +164,32 @@ def cmd_rfq(args: argparse.Namespace) -> int:
     return 0
 
 
+def maybe_recover_login_cooldown(state: dict[str, Any], base_dir: Path = BASE_DIR, port: int = 9225) -> dict[str, Any]:
+    """Auto-clear a login-only cooldown once Chrome :9225 is online and signed into Alibaba."""
+    if (Path(base_dir) / "data" / "PAUSE_AUTOMATION").exists():
+        return state
+    reason = str(state.get("pause_reason") or "")
+    if not reason.startswith("alibaba_login"):
+        return state
+    cd_active, _ = warehouse_safety.is_cooldown_active(state)
+    if not cd_active:
+        return state
+    cdp_ok, _ = _probe_cdp(port)
+    if not cdp_ok:
+        return state
+    try:
+        rc = asyncio.run(alibaba_agent.run_check_login(argparse.Namespace(port=port)))
+    except Exception:
+        rc = 1
+    if rc == 0:
+        state = warehouse_state.load_state()
+        log_line("AUTH", f"Alibaba login detected in Chrome :{port}; cleared stale cooldown ({reason})", base_dir=base_dir)
+    return state
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     state = warehouse_state.load_state()
+    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port)
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
     if paused and args.send and not args.ignore_pause:
         log_line("WATCH", f"Skipped live watch (paused: {why})")
@@ -168,6 +197,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     log_line("WATCH", f"Scanning Alibaba Message Center (limit={args.limit}, send={args.send}, backend={args.backend})")
     i_args = argparse.Namespace(
         port=args.port,
+        profile_dir=getattr(args, "profile_dir", ""),
         csv=str(BASE_DIR / "suppliers_shortlist.csv"),
         limit=args.limit,
         max_replies=args.max_replies,
@@ -209,6 +239,7 @@ def plan_send_limit(
 def cmd_drive(args: argparse.Namespace) -> int:
     """Self-driving cycle: top-up verified supplier search -> capped live RFQ batch with drawing."""
     state = warehouse_state.load_state()
+    state = maybe_recover_login_cooldown(state, BASE_DIR, args.port)
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
     if paused:
         log_line("DRIVE", f"Skipped cycle (paused: {why})")
@@ -268,6 +299,7 @@ def cmd_drive(args: argparse.Namespace) -> int:
         summary["harvest_query"] = kw
         s_args = argparse.Namespace(
             port=args.port,
+            profile_dir=getattr(args, "profile_dir", ""),
             csv=str(csv_path),
             query=kw,
             pages=args.harvest_pages,
@@ -298,6 +330,7 @@ def cmd_drive(args: argparse.Namespace) -> int:
         else:
             r_args = argparse.Namespace(
                 port=args.port,
+                profile_dir=getattr(args, "profile_dir", ""),
                 csv=str(csv_path),
                 tier=args.tier,
                 company="",
@@ -307,6 +340,9 @@ def cmd_drive(args: argparse.Namespace) -> int:
                 drawing=[],
                 no_attachments=False,
                 delay=args.delay,
+                personalize=not getattr(args, "no_personalize", False),
+                no_llm=bool(getattr(args, "no_llm", False)),
+                backend=getattr(args, "backend", "qwen"),
                 also_broadcast_rfq=False,
                 include_non_pending=False,
                 send=bool(args.send),
@@ -381,6 +417,7 @@ def cmd_harness_opt(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Warehouse Agent scheduled job runner")
     p.add_argument("--port", type=int, default=9225)
+    p.add_argument("--profile-dir", default="", help="Override Chrome profile directory (or set ALIBABA_CHROME_PROFILE)")
     sub = p.add_subparsers(dest="job", required=True)
 
     p_harv = sub.add_parser("harvest")
@@ -392,8 +429,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rfq = sub.add_parser("rfq")
     p_rfq.add_argument("--tier", default="")
-    p_rfq.add_argument("--limit", type=int, default=3)
-    p_rfq.add_argument("--delay", type=float, default=12.0)
+    p_rfq.add_argument("--limit", type=int, default=2)
+    p_rfq.add_argument("--delay", type=float, default=45.0)
+    p_rfq.add_argument("--backend", choices=("qwen", "agy"), default="qwen")
+    p_rfq.add_argument("--no-llm", action="store_true")
+    p_rfq.add_argument("--no-personalize", action="store_true")
     p_rfq.add_argument("--send", action="store_true")
     p_rfq.add_argument("--ignore-pause", action="store_true")
 
@@ -409,13 +449,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_drive = sub.add_parser("drive", help="Autopilot cycle: top-up verified supplier search -> capped live RFQ batch with warehouse_drawing.png")
     p_drive.add_argument("--tier", default="", help="Restrict RFQ batch to one tier (default: any Pending row, CSV order)")
     p_drive.add_argument("--min-pending", type=int, default=8, help="Keep at least this many Pending suppliers; search when below (default 8)")
-    p_drive.add_argument("--batch", type=int, default=3, help="Max Contact Supplier sends per cycle (default 3)")
-    p_drive.add_argument("--daily-cap", type=int, default=12, help="Max Contact Supplier sends per calendar day across all cycles (default 12)")
-    p_drive.add_argument("--delay", type=float, default=12.0, help="Seconds between sends (min 8.0 enforced)")
+    p_drive.add_argument("--batch", type=int, default=2, help="Max Contact Supplier sends per cycle (default 2)")
+    p_drive.add_argument("--daily-cap", type=int, default=5, help="Max Contact Supplier sends per calendar day across all cycles (default 5)")
+    p_drive.add_argument("--delay", type=float, default=45.0, help="Seconds between sends (min 8.0 enforced)")
     p_drive.add_argument("--harvest-pages", type=int, default=1)
     p_drive.add_argument("--harvest-profiles", type=int, default=6)
     p_drive.add_argument("--backend", choices=("qwen", "agy"), default="qwen")
-    p_drive.add_argument("--no-llm", action="store_true", help="Deterministic screening only (no Qwen qualification)")
+    p_drive.add_argument("--no-llm", action="store_true", help="Deterministic screening and fallback templates only (no Qwen API)")
+    p_drive.add_argument("--no-personalize", action="store_true", help="Use static rfq_template.txt instead of per-supplier customization")
     p_drive.add_argument("--no-harvest", action="store_true", help="Skip the search top-up phase")
     p_drive.add_argument("--send", action="store_true", help="Actually click Send inquiry (default is dry-run: 1-form fill, no Send)")
     p_drive.add_argument("--ignore-pause", action="store_true")

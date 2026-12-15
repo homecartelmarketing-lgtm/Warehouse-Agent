@@ -15,10 +15,11 @@ from typing import Any
 import alibaba_agent
 import warehouse_llm
 import warehouse_lock
+import warehouse_paths
 import warehouse_safety
 import warehouse_state
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = warehouse_paths.get_app_dir()
 LIVE_LOG = BASE_DIR / "data" / "warehouse_live.log"
 
 SEARCH_KEYWORDS = [

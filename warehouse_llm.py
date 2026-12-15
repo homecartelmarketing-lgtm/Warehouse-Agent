@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import warehouse_paths
 from warehouse_safety import validate_initial_rfq, validate_outbound_reply
 
 DEFAULT_QWEN_MODEL = os.environ.get("WAREHOUSE_QWEN_MODEL", "qwen3.8-flash")
@@ -58,7 +59,7 @@ def discover_wsl_user_paths(users_root: Path, rel_path: str) -> list[Path]:
 
 
 def _default_hermes_env_candidates() -> list[Path]:
-    candidates: list[Path] = [Path(__file__).resolve().parent / ".env"]
+    candidates: list[Path] = [warehouse_paths.get_app_dir() / ".env"]
     if sys.platform == "win32":
         local_app = os.environ.get("LOCALAPPDATA", "")
         if local_app:

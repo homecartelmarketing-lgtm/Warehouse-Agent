@@ -29,12 +29,13 @@ from typing import Any
 
 import alibaba_agent
 import warehouse_jobs
+import warehouse_paths
 import warehouse_proxy
 import warehouse_safety
 import warehouse_state
 
-BASE_DIR = Path(__file__).resolve().parent
-UI_DIR = BASE_DIR / 'ui'
+BASE_DIR = warehouse_paths.get_app_dir()
+UI_DIR = warehouse_paths.get_bundle_dir() / 'ui'
 DEFAULT_HOST = '127.0.0.1'
 DEFAULT_PORT = 8787
 DEFAULT_DAILY_CAP = 5
@@ -166,7 +167,7 @@ def _parse_playbook_sections(playbook_path: Path) -> dict[str, Any]:
     return {'approved_count': approved_count, 'pending_rules': pending_rules}
 
 
-def _read_hermes_schedule(profile_dir: Path) -> dict[str, Any]:
+def _read_hermes_schedule(profile_dir: Path, base_dir: Path | None = None) -> dict[str, Any]:
     cron_dir = profile_dir / 'cron'
     jobs_path = cron_dir / 'jobs.json'
     hb_path = cron_dir / 'ticker_heartbeat'
@@ -181,8 +182,26 @@ def _read_hermes_schedule(profile_dir: Path) -> dict[str, Any]:
         except Exception:
             ticker_alive = False
 
+    scheduler_kind = 'hermes'
     raw = _read_json_file(jobs_path)
     raw_jobs = raw.get('jobs') if isinstance(raw.get('jobs'), list) else []
+
+    # Fallback to built-in standalone scheduler when Hermes ticker is not active
+    if not ticker_alive:
+        root = Path(base_dir) if base_dir else BASE_DIR
+        builtin_path = root / 'data' / 'scheduler_jobs.json'
+        if builtin_path.exists():
+            braw = _read_json_file(builtin_path)
+            bjobs = braw.get('jobs') if isinstance(braw.get('jobs'), list) else []
+            if bjobs:
+                scheduler_kind = 'built-in'
+                raw_jobs = bjobs
+                ticker_heartbeat = str(braw.get('ticker_heartbeat') or '')
+                try:
+                    ticker_alive = (time.time() - builtin_path.stat().st_mtime) <= 180.0
+                except OSError:
+                    ticker_alive = False
+
     jobs: list[dict[str, Any]] = []
     for item in raw_jobs:
         if not isinstance(item, dict):
@@ -211,7 +230,8 @@ def _read_hermes_schedule(profile_dir: Path) -> dict[str, Any]:
     # Active jobs sorted by soonest next_run_at first, paused jobs at bottom
     jobs.sort(key=lambda j: (0 if j['enabled'] else 1, str(j.get('next_run_at') or '9999')))
     return {
-        'jobs_file_found': jobs_path.exists(),
+        'scheduler_kind': scheduler_kind,
+        'jobs_file_found': bool(jobs),
         'ticker_alive': ticker_alive,
         'ticker_heartbeat': ticker_heartbeat,
         'jobs': jobs,
@@ -311,21 +331,18 @@ class ActionRunner:
         return sys.executable
 
     def build_command(self, action: str) -> tuple[str, list[str]]:
-        py = self._python_exe()
-        agent = str(self.base_dir / 'alibaba_agent.py')
-        jobs = str(self.base_dir / 'warehouse_jobs.py')
         mapping: dict[str, tuple[str, list[str]]] = {
-            'launch': ('Launch Chrome :9225', [py, agent, 'launch']),
-            'check-login': ('Check Alibaba Login', [py, agent, 'check-login']),
-            'dry-drive': ('Dry-Run Autopilot (No Send)', [py, jobs, 'drive', '--no-harvest']),
-            'inbox-dry': ('Check Inbox (Dry-Run)', [py, agent, 'inbox', '--limit', '15']),
+            'launch': ('Launch Chrome :9225', warehouse_paths.build_subcommand('agent', 'launch', base_dir=self.base_dir)),
+            'check-login': ('Check Alibaba Login', warehouse_paths.build_subcommand('agent', 'check-login', base_dir=self.base_dir)),
+            'dry-drive': ('Dry-Run Autopilot (No Send)', warehouse_paths.build_subcommand('jobs', 'drive', '--no-harvest', base_dir=self.base_dir)),
+            'inbox-dry': ('Check Inbox (Dry-Run)', warehouse_paths.build_subcommand('agent', 'inbox', '--limit', '15', base_dir=self.base_dir)),
             'inbox-live': (
                 'Check & Reply Inbox (LIVE)',
-                [py, jobs, 'watch', '--limit', '15', '--max-replies', '6', '--backend', 'qwen', '--send'],
+                warehouse_paths.build_subcommand('jobs', 'watch', '--limit', '15', '--max-replies', '6', '--backend', 'qwen', '--send', base_dir=self.base_dir),
             ),
             'drive-live-1': (
                 'Send 1 Live RFQ',
-                [py, jobs, 'drive', '--send', '--no-harvest', '--batch', '1', '--daily-cap', str(DEFAULT_DAILY_CAP), '--delay', '45'],
+                warehouse_paths.build_subcommand('jobs', 'drive', '--send', '--no-harvest', '--batch', '1', '--daily-cap', str(DEFAULT_DAILY_CAP), '--delay', '45', base_dir=self.base_dir),
             ),
         }
         if action not in mapping:
@@ -473,7 +490,7 @@ def collect_dashboard_state(
 
     chrome = _probe_chrome(cdp_port)
     proxy = _probe_proxy(root)
-    schedule = _read_hermes_schedule(profile_dir)
+    schedule = _read_hermes_schedule(profile_dir, base_dir=root)
     drive_status = _read_json_file(data_dir / 'drive_status.json')
     watchdog_status = _read_json_file(data_dir / 'watchdog_status.json')
     logs = _read_log_tail(data_dir / 'warehouse_live.log', max_lines=80)
@@ -539,7 +556,7 @@ def make_handler(
     runner: ActionRunner | None = None,
 ):
     root = Path(base_dir)
-    ui_root = (root / 'ui').resolve()
+    ui_root = (root / 'ui').resolve() if (root / 'ui').exists() else UI_DIR.resolve()
     action_runner = runner or ActionRunner(root)
 
     class DashboardHandler(BaseHTTPRequestHandler):

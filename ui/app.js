@@ -184,7 +184,7 @@
     }
 
     if (schedule.ticker_alive) {
-      setPill('pill-hermes', 'ok', 'Active');
+      setPill('pill-hermes', 'ok', schedule.scheduler_kind === 'built-in' ? 'Built-in' : 'Active');
     } else if (schedule.jobs_file_found) {
       setPill('pill-hermes', 'warn', 'Stale');
     } else {

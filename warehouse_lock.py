@@ -10,7 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-BASE_DIR = Path(__file__).resolve().parent
+import warehouse_paths
+
+BASE_DIR = warehouse_paths.get_app_dir()
 DEFAULT_LOCK_FILE = BASE_DIR / "data" / "alibaba_9225.lock"
 DEFAULT_STALE_SECONDS = 20 * 60
 

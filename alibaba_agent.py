@@ -29,6 +29,7 @@ from pathlib import Path
 
 import warehouse_llm
 import warehouse_lock
+import warehouse_paths
 import warehouse_proxy
 import warehouse_safety
 import warehouse_state
@@ -39,7 +40,7 @@ except ImportError:
     print('ERROR: Missing `websockets` package. Run via run_agent.bat or `pip install websockets`.', file=sys.stderr)
     sys.exit(1)
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = warehouse_paths.get_app_dir()
 DEFAULT_CSV = BASE_DIR / 'suppliers_shortlist.csv'
 DEFAULT_TEMPLATE = BASE_DIR / 'rfq_template.txt'
 DEFAULT_ATTACHMENTS = [

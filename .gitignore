@@ -23,3 +23,8 @@ data/
 assets/reference_quotation.pdf
 Quotation for *.pdf
 alibaba_sourcing_package.md
+
+# PyInstaller build outputs & portable zips
+build/
+dist/
+*.spec

@@ -8,7 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-BASE_DIR = Path(__file__).resolve().parent
+import warehouse_paths
+
+BASE_DIR = warehouse_paths.get_app_dir()
 DEFAULT_STATE_FILE = BASE_DIR / "data" / "warehouse_state.json"
 
 

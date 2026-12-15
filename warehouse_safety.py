@@ -6,9 +6,10 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import warehouse_paths
 from warehouse_state import is_cooldown_active
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = warehouse_paths.get_app_dir()
 DEFAULT_PLAYBOOK = BASE_DIR / "docs" / "learned_playbook.md"
 MAX_REPLY_CHARS = 900
 MAX_INITIAL_RFQ_CHARS = 3500

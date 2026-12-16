@@ -718,6 +718,14 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
     targets: list[tuple[int, dict]] = []
     for idx, r in preferred_targets + other_targets:
         name = (r.get('Company_Name') or '').strip()
+        if warehouse_safety.is_trading_company_name(name) and not getattr(args, 'include_non_pending', False):
+            print(f'  ! Skipping "{name}" — trading company name detected (factory-direct only).')
+            rows[idx]['Outreach_Status'] = 'Skipped (Unqualified)'
+            prev_notes = (rows[idx].get('Notes') or '').strip()
+            if 'Trading company rejected' not in prev_notes:
+                rows[idx]['Notes'] = f'Trading company rejected; {prev_notes}' if prev_notes else 'Trading company rejected'
+            save_csv(csv_path, rows)
+            continue
         dup = warehouse_safety.first_duplicate_company(name, contacted_names + seen_batch)
         if dup:
             print(f'  ! Skipping "{name}" — same fabricator already in pipeline as "{dup}".')
@@ -1452,6 +1460,7 @@ async def run_inbox(args) -> dict:
                     if live_send and send_ok:
                         replies_sent += 1
                         warehouse_state.record_reply_sent(state, cid, today)
+                        warehouse_state.clear_needs_human(state, cid)
                         if decision.get('mode') == 'breakdown_followup':
                             state.setdefault('breakdown_followup_sent', {})[cid] = True
                         await asyncio.sleep(4.0)
@@ -1503,9 +1512,13 @@ async def run_reply(args) -> dict:
                 return {'status': 'captcha'}
             target_idx = None
             matched_blob = ''
+            cid_arg = str(getattr(args, 'cid', '') or '').strip()
+            cid_map = state.get('cid_to_company') or {}
             for it in listing.get('items') or []:
-                blob = f'{it.get("cid", "")} {it.get("data_name", "")} {" ".join(it.get("lines") or [])}'
-                if args.cid and it.get('cid') == args.cid:
+                it_cid = str(it.get('cid') or '')
+                mapped_co = str(cid_map.get(it_cid) or '')
+                blob = f'{it_cid} {it.get("data_name", "")} {it.get("company_line", "")} {mapped_co} {" ".join(it.get("lines") or [])}'
+                if cid_arg and it_cid == cid_arg:
                     target_idx = int(it['idx'])
                     matched_blob = blob
                     break
@@ -1514,7 +1527,7 @@ async def run_reply(args) -> dict:
                     matched_blob = blob
                     break
             if target_idx is None:
-                print(f'[Reply] Conversation not found for company={args.company!r} cid={args.cid!r}.')
+                print(f'[Reply] Conversation not found for company={args.company!r} cid={cid_arg!r}.')
                 return {'status': 'not_found'}
             if warehouse_safety.is_benchmark_company(matched_blob):
                 print('[Reply] BLOCKED: Matched conversation is Benchmark company (Sherry/Lanying/Tianying).', file=sys.stderr)

@@ -197,6 +197,29 @@ def is_benchmark_company(name: str, url: str = "") -> bool:
     return any(tok in blob for tok in _BENCHMARK_COMPANY_TOKENS)
 
 
+_TRADING_NAME_RE = re.compile(
+    r"\b(?:trading|trade|import\s*(?:&|and)\s*export|imp\.?\s*(?:&|and)\s*exp\.?|commerce|supply\s+chain)\b",
+    re.I,
+)
+_FACTORY_NAME_RE = re.compile(
+    r"\b(?:steel\s+structure|heavy\s+industr|construction|engineering|manufactur|building|metal\s+structure)\b",
+    re.I,
+)
+
+
+def is_trading_company_name(name: str) -> bool:
+    """True if a supplier name clearly signals a trading/import-export middleman rather than a steel factory."""
+    txt = (name or "").strip()
+    if not txt:
+        return False
+    if _TRADING_NAME_RE.search(txt) and not _FACTORY_NAME_RE.search(txt):
+        return True
+    # Even if 'building' is absent, explicit 'Trading Co.' with no 'Steel Structure' / 'Heavy Industry' is middleman
+    if re.search(r"\btrading\s+co\b", txt, re.I) and not re.search(r"\b(?:steel\s+structure|heavy\s+industr)\b", txt, re.I):
+        return True
+    return False
+
+
 def is_ai_bot_message(text: str) -> bool:
     low = (text or "").lower()
     return any(cue in low for cue in _AI_BOT_CUES)

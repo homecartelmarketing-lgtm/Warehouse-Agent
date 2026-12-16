@@ -212,3 +212,60 @@ def test_ui_new_endpoints_specs_drawing_upload_and_xlsx_export(tmp_path, monkeyp
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_clear_needs_human_preserves_attachments():
+    import warehouse_state
+
+    st = warehouse_state._default_state()
+    warehouse_state.flag_needs_human(st, {'cid': 'c1', 'reason': 'Outbound validator blocked draft: too long'})
+    warehouse_state.flag_needs_human(st, {'cid': 'c1', 'reason': 'Supplier sent PDF attachment quote'})
+    warehouse_state.flag_needs_human(st, {'cid': 'c2', 'reason': 'Outbound validator blocked draft'})
+
+    removed = warehouse_state.clear_needs_human(st, 'c1')
+    assert removed == 1
+    assert len(st['needs_human']) == 2
+    assert any(it['cid'] == 'c1' and 'PDF' in it['reason'] for it in st['needs_human'])
+    assert any(it['cid'] == 'c2' for it in st['needs_human'])
+
+
+def test_cmd_followup_passes_cid_and_only_marks_sent_on_true(tmp_path, monkeypatch):
+    import argparse
+    import alibaba_agent
+    import warehouse_jobs
+    import warehouse_state
+
+    csv_path = tmp_path / 'suppliers_shortlist.csv'
+    rows = [
+        {
+            'Rank': '1', 'Tier': 'Tier 1', 'Company_Name': 'Alpha Steel Co., Ltd.',
+            'Outreach_Status': 'Sent', 'Date_Sent': '2026-12-01',
+        },
+        {
+            'Rank': '2', 'Tier': 'Tier 1', 'Company_Name': 'Beta Steel Co., Ltd.',
+            'Outreach_Status': 'Sent', 'Date_Sent': '2026-12-01',
+        },
+    ]
+    alibaba_agent.save_csv(csv_path, rows)
+    state_path = tmp_path / 'data' / 'warehouse_state.json'
+    monkeypatch.setattr(warehouse_jobs, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(warehouse_state, 'load_state', lambda p=state_path: warehouse_state._default_state() if not state_path.exists() else json.loads(state_path.read_text(encoding='utf-8')))
+    monkeypatch.setattr(warehouse_state, 'save_state', lambda st, p=state_path: (state_path.parent.mkdir(parents=True, exist_ok=True), state_path.write_text(json.dumps(st), encoding='utf-8')))
+
+    seen_args = []
+
+    async def fake_run_reply(r_args):
+        seen_args.append(r_args)
+        if r_args.company == 'Alpha Steel Co., Ltd.':
+            return {'status': 'not_found'}
+        return {'ok': True, 'sent': True}
+
+    monkeypatch.setattr(alibaba_agent, 'run_reply', fake_run_reply)
+    args = argparse.Namespace(port=9225, profile_dir='', days=3, limit=2, daily_cap=15, send=True, ignore_pause=True)
+    rc = warehouse_jobs.cmd_followup(args)
+    assert rc == 0
+    assert len(seen_args) == 2
+    assert all(hasattr(a, 'cid') and a.cid == '' for a in seen_args)
+    st = warehouse_state.load_state(state_path)
+    assert 'Alpha Steel Co., Ltd.' not in st['followup_sent']
+    assert 'Beta Steel Co., Ltd.' in st['followup_sent']

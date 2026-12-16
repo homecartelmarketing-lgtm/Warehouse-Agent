@@ -1,0 +1,62 @@
+---
+title: Warehouse Agent - Live Test & Changelog
+tags:
+  - warehouse-agent
+  - changelog
+  - live-test
+  - diagnostics
+updated: 2026-12-16
+status: verified
+---
+
+# Warehouse Agent — Live Test Log & Changelog
+
+Back to runbook: [[Warehouse Agent - How It Works]] · Live pipeline: [[nauhang_suppliers]] · Prompt rules: [[learned_playbook]]
+
+---
+
+## 2026-12-16 — Full Continuous Live Verification Run (Pre-EXE Rebuild)
+
+> [!success] End-to-End Live Test Result: ALL 3 LOOPS VERIFIED LIVE
+> Tested **Auto-Harvest → Live Drawing RFQs → Live Alibaba Message Center Auto-Reply → 72h Follow-Up Dry-Run → Dashboard API + Excel Export → 61/61 Pytest Suite**.
+
+### 1. Live Continuous Drive Cycle (`warehouse_jobs.py drive --send --min-pending 8 --batch 2 --daily-cap 15 --delay 25`)
+- **Auto-Harvest Triggered:** Started with `Pending = 7` (`< 8` target). Searched `'metal warehouse building'` (`verifiedManufactory=true`), discovered **7 new verified factories**, scraped **6 profiles** in 36s, bringing `suppliers_shortlist.csv` to **51 rows** (`Pending` topped up to `8` after sends).
+- **Auto Tier-1 Promotion Worked Live:** Newly discovered `#48 Liaoning Lonte Buillding Material Technology Co., Ltd.` (`71,607 m²` factory, `[Fit 78/100]`) was auto-promoted to **`Tier 1`** and prioritized first.
+- **Live RFQ #1 Sent:** `#48 Liaoning Lonte Buillding Material Technology Co., Ltd.` → Recipient `Ryan Chen` → `warehouse_drawing.png` DOM-verified → **Sent** (`feedbackInquirySucess.htm`).
+- **Pacing Verified:** Waited `25.0s` cleanly between inquiries.
+- **Live RFQ #2 Sent:** `#18 Qingdao Jinggang Building Co., Ltd.` → Recipient `Johnny Xing` → `1,468 chars` **`qwen-personalized`** → `warehouse_drawing.png` DOM-verified → **Sent** (`feedbackInquirySucess.htm`).
+
+### 2. Live Inbox Auto-Reply (`warehouse_jobs.py watch --send`)
+- **Pass 1 (Pre-drive):** Replied live to **2/2** waiting suppliers:
+  - `Henan Gangfulai Steel Structure Engineering Co., Ltd.` (`Leo Xing`) → `sent: True`
+  - `Luoyang Huicheng Steel Structure Co., Ltd.` (`Zhao Sita`) → `sent: True`
+- **Pass 2 (Post-drive real-time reply):** `Leo Xing` (`Henan Gangfulai`) replied live at `12:11` (*"Okay, Julie, I will first provide you with the FOB price for the steel structure portion only for your reference."*). Within 19 seconds, `watch --send` caught the reply and sent a clean, spec-accurate technical confirmation (`RepliesSent=1`, `status: ok`).
+
+### 3. Live 72h Follow-Up Dry-Run & Dashboard / Export Verification
+- `warehouse_jobs.py followup --limit 2`: Cleanly checked Alibaba Message Center with zero errors, skipped threads belonging to the old account (`not_found`), and did **not** falsely mark them as sent.
+- `warehouse_ui.collect_dashboard_state()` + `warehouse_quotes.export_comparison_xlsx()`: Verified live (`13,739 bytes` valid `.xlsx` workbook, `chrome_online=True`, `sent_today=2/15`, `needs_human=0`).
+
+### 4. Bugs Caught & Fixed During Live Audit (Before Rebuilding `.exe`)
+1. **`cmd_followup` Crash + False-Positive Fix (`warehouse_jobs.py`, `alibaba_agent.py`):**
+   - Added missing `cid=""` and `ignore_pause` args when invoking `run_reply`, checked `res.get("sent") is True` (instead of truthy dict), and expanded `run_reply` matching to include `company_line` and `cid_to_company`.
+2. **Legacy Trading Company Send-Time Guard (`warehouse_safety.py`, `alibaba_agent.py`):**
+   - Added `is_trading_company_name()` guard inside `run_rfq` so any older `Pending` trading/middleman rows (e.g., `Trading Co., Ltd.`) are auto-marked `Skipped (Unqualified)` instead of receiving RFQs.
+3. **Auto-Clear Stale `needs_human` Alerts (`warehouse_state.py`, `alibaba_agent.py`):**
+   - Added `clear_needs_human(state, cid)` when a live inbox reply succeeds (removing old validator/draft errors while preserving supplier PDF/attachment review flags).
+4. **Fresh Harvest Report Ordering (`warehouse_jobs.py`):**
+   - Wrote `data/drive_status.json` *before* running `tools/build_harvest_report.py` so `[[nauhang_suppliers]]` always shows the current cycle's `sent_now` and `pending_after`.
+5. **Dashboard Label Cleanup (`warehouse_ui.py`):**
+   - Updated `JOB_META['warehouse-autopilot']` description from hardcoded `5/day cap` to `configurable daily cap`.
+
+---
+
+## Earlier Milestones (2026-12-14 → 2026-12-16)
+- **`7f7cea4`:** Replaced narrow 5-word Alibaba queries with 8 high-yield 2–3 word steel warehouse queries.
+- **`c9c8796`:** Updated `setup_warehouse_crons.ps1` + Hermes cron shim to honor dynamic `project_specs.json` quota (`15/day`, `batch=3`, `delay=30s`).
+- **`14b75ed`:** Fixed 4 Alibaba 2026 Messenger DOM issues (AI sidebar `<header>`, `column-reverse` message bubble order, salesperson vs company matching via `company_line`, raised `MAX_REPLY_CHARS` to `1500`).
+- **`298ca2f`:** Added `enable_thinking: False` to `warehouse_llm.py` (cut Qwen personalized RFQ latency from `62s` timeout down to `4–5s`), fixed `supplier_area` shadowing, allowed dry-runs while paused.
+- **`e850e48`:** Added `warehouse_specs.py`, `warehouse_quotes.py` (PDF/Excel quote parser + PH landed cost + `.xlsx` export), `warehouse_telegram.py` (free PC-hosted Telegram bot), 1-click `Switch Account (Fresh)`, Fit Score `0–100` + Auto Tier-1 promotion, and 72h follow-ups.
+- **`752ee7b`:** Added standalone portable `WarehouseAgent.exe` (`warehouse_launcher.py`, `warehouse_scheduler.py`, `warehouse_paths.py`, `build_exe.py`).
+- **`96757d6`:** Built zero-dependency Local Operations Dashboard (`warehouse_ui.py` + `ui/`) and initial Obsidian runbook.
+- **`0cd7aee` / `3b6c768`:** Built optional loopback proxy bridge (`warehouse_proxy.py`); confirmed direct PH ISP + real Google account has far higher Alibaba trust than shared residential proxies.

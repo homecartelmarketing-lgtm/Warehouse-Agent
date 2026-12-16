@@ -112,3 +112,23 @@ def flag_needs_human(state: dict[str, Any], item: dict[str, Any], max_items: int
     items.append(item)
     if len(items) > max_items:
         del items[:-max_items]
+
+
+def clear_needs_human(state: dict[str, Any], cid: str, *, preserve_attachments: bool = True) -> int:
+    """Remove resolved non-attachment needs_human entries for `cid` after a live reply succeeds."""
+    if not cid:
+        return 0
+    items = state.get("needs_human") or []
+    kept = []
+    removed = 0
+    for it in items:
+        if str(it.get("cid") or "") == cid:
+            reason = str(it.get("reason") or "").lower()
+            if preserve_attachments and ("attachment" in reason or "pdf" in reason or "quote" in reason):
+                kept.append(it)
+            else:
+                removed += 1
+        else:
+            kept.append(it)
+    state["needs_human"] = kept
+    return removed

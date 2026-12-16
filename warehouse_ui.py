@@ -48,7 +48,7 @@ DEFAULT_DAILY_CAP = 15
 JOB_META: dict[str, tuple[str, str]] = {
     'warehouse-autopilot': (
         'Autopilot Dispatch',
-        'Tops up verified factories & sends up to 2 personalized RFQs (5/day cap)',
+        'Tops up verified factories & sends personalized drawing RFQs (configurable daily cap)',
     ),
     'warehouse-inbox-watch': (
         'Inbox Auto-Reply',

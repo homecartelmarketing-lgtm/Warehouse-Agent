@@ -289,15 +289,17 @@ def cmd_followup(args: argparse.Namespace) -> int:
             port=args.port,
             profile_dir=getattr(args, "profile_dir", ""),
             csv=str(csv_path),
+            cid="",
             company=company,
             message=msg,
             attachment=[],
             drawing=[],
             no_attachments=True,
             send=bool(args.send),
+            ignore_pause=bool(getattr(args, "ignore_pause", False)),
         )
-        ok = asyncio.run(alibaba_agent.run_reply(r_args))
-        if ok and args.send:
+        res = asyncio.run(alibaba_agent.run_reply(r_args))
+        if isinstance(res, dict) and res.get("sent") is True and args.send:
             state.setdefault("followup_sent", {})[company] = day_str
             warehouse_state.save_state(state)
             sent_count += 1
@@ -455,7 +457,10 @@ def cmd_drive(args: argparse.Namespace) -> int:
     if paused:
         summary["stop"] = summary["stop"] or f"cooldown: {why}"
     run_watchdog(BASE_DIR, port=args.port)
-    try:  # keep the human-readable harvest report fresh after every cycle
+    out_path = BASE_DIR / "data" / "drive_status.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:  # keep the human-readable harvest report fresh after every cycle (after drive_status.json is updated)
         import importlib.util
 
         rp = BASE_DIR / "tools" / "build_harvest_report.py"
@@ -467,9 +472,6 @@ def cmd_drive(args: argparse.Namespace) -> int:
                 mod.main()
     except Exception as exc:
         log_line("DRIVE", f"Harvest report refresh failed: {exc}")
-    out_path = BASE_DIR / "data" / "drive_status.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     log_line("DRIVE", f"Cycle done: {json.dumps(summary, ensure_ascii=False)}")
     return 0
 

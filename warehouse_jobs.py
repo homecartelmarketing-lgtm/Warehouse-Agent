@@ -26,13 +26,13 @@ LIVE_LOG = BASE_DIR / "data" / "warehouse_live.log"
 
 SEARCH_KEYWORDS = [
     "steel structure warehouse",
-    "prefabricated steel warehouse building",
-    "portal frame steel structure factory",
-    "heavy steel structure warehouse mezzanine",
-    "Q355B steel structure warehouse manufacturer",
-    "typhoon resistant steel structure building",
-    "CE EN1090 steel structure warehouse",
-    "prefabricated industrial steel building FOB",
+    "prefabricated steel warehouse",
+    "metal warehouse building",
+    "steel structure building",
+    "heavy steel structure",
+    "portal frame steel warehouse",
+    "steel warehouse mezzanine",
+    "industrial steel building",
 ]
 
 

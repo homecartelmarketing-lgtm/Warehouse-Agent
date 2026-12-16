@@ -1175,11 +1175,15 @@ JS_INBOX_LIST = r'''(() => {
     const txt = (n.innerText || '').trim();
     if (!txt || txt.length < 3) continue;
     const lines = txt.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const nameEl = n.querySelector('.name, [class*="contact-name"]');
+    const dataName = (n.getAttribute('data-name') || (nameEl ? nameEl.innerText : '') || lines.find(l => l.length > 1) || '').trim();
+    const companyLine = lines.find(l => /\b(co\.?\s*,?\s*ltd|limited|steel|structure|engineering|building|group|technology|industrial)\b/i.test(l) && l !== dataName) || '';
     out.push({
       idx: i,
       cid: n.getAttribute('data-cid') || '',
       unread: parseInt(n.getAttribute('data-unread-count') || '0', 10) || 0,
-      data_name: n.getAttribute('data-name') || (lines[0] || ''),
+      data_name: dataName,
+      company_line: companyLine,
       lines,
       preview: lines.slice(1).join(' ').slice(0, 300),
     });
@@ -1189,14 +1193,29 @@ JS_INBOX_LIST = r'''(() => {
 })()'''
 
 JS_READ_ACTIVE_THREAD = r'''(() => {
-  const headerEl = document.querySelector('[class*="chat-header"], [class*="session-header"], .im-header, header');
+  const headerEl = document.querySelector(
+    '.content-header .contact-name-with-time, .content-header, [class*="contact-info-content"], [class*="chat-header"], [class*="session-header"], .im-header'
+  );
   const headerText = headerEl ? (headerEl.innerText || '').trim() : '';
-  const bubbles = Array.from(document.querySelectorAll('[class*="message-item"], [class*="msg-item"], [class*="chat-item"]'));
+  const rawBubbles = Array.from(document.querySelectorAll('.message-item-wrapper, [class*="message-item"], [class*="msg-item"], [class*="chat-item"]'));
+  // Keep real left/right chat messages (skip system notice banners) and sort visually top -> bottom
+  // because Alibaba Messenger renders message containers in flex column-reverse DOM order.
+  const ranked = rawBubbles
+    .map(b => {
+      const cls = (b.className || '').toString().toLowerCase();
+      const isRight = cls.includes('item-right') || cls.includes('self') || cls.includes('mine') || cls.includes('outgoing');
+      const isLeft = cls.includes('item-left') || cls.includes('other') || cls.includes('incoming');
+      const rect = b.getBoundingClientRect();
+      return {el: b, cls, isRight, isLeft, top: rect ? rect.top : 0, height: rect ? rect.height : 0};
+    })
+    .filter(x => (x.isRight || x.isLeft) && x.height > 0);
+  ranked.sort((a, b) => a.top - b.top);
+
   const recent = [];
   const attachments = [];
-  for (const b of bubbles.slice(-12)) {
-    const cls = (b.className || '').toString().toLowerCase();
-    const isSelf = cls.includes('self') || cls.includes('mine') || cls.includes('right') || cls.includes('outgoing');
+  for (const item of ranked.slice(-12)) {
+    const b = item.el;
+    const isSelf = item.isRight;
     const txt = (b.innerText || '').trim();
     if (!isSelf) {
       for (const a of Array.from(b.querySelectorAll('a[href], [class*="file"], [class*="attach"]'))) {
@@ -1346,9 +1365,10 @@ async def run_inbox(args) -> dict:
                             print(f'  [SKIP] Thread pane did not switch to {expected_sender!r} (header={header[:40]!r}).')
                             continue
                 inbound = (thread_data.get('inbound_text') or '').strip()
+                company_hint = (item.get('company_line') or '').strip()
                 thread_obj = {
                     'cid': cid,
-                    'company': header or expected_sender,
+                    'company': company_hint or header or expected_sender,
                     'sender': expected_sender,
                     'inbound_text': inbound,
                     'messages': thread_data.get('messages') or [],

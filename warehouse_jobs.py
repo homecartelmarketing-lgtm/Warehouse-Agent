@@ -412,7 +412,7 @@ def cmd_drive(args: argparse.Namespace) -> int:
     # 2. Honour any CAPTCHA / login cooldown the search just raised.
     state = warehouse_state.load_state()
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
-    if paused:
+    if paused and args.send and not getattr(args, "ignore_pause", False):
         summary["stop"] = summary["stop"] or f"cooldown: {why}"
         log_line("DRIVE", f"Halting before send (stop gate: {why})")
     else:

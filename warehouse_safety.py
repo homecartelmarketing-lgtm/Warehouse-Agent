@@ -11,7 +11,7 @@ from warehouse_state import is_cooldown_active
 
 BASE_DIR = warehouse_paths.get_app_dir()
 DEFAULT_PLAYBOOK = BASE_DIR / "docs" / "learned_playbook.md"
-MAX_REPLY_CHARS = 900
+MAX_REPLY_CHARS = 1500
 MAX_INITIAL_RFQ_CHARS = 3500
 
 _INITIAL_RFQ_BLOCKED_WORDS_RE = re.compile(

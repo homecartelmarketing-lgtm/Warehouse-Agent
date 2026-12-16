@@ -335,7 +335,7 @@ def cmd_drive(args: argparse.Namespace) -> int:
     state = warehouse_state.load_state()
     state = maybe_recover_login_cooldown(state, BASE_DIR, args.port, profile_dir=getattr(args, "profile_dir", ""))
     paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
-    if paused:
+    if paused and args.send and not getattr(args, "ignore_pause", False):
         log_line("DRIVE", f"Skipped cycle (paused: {why})")
         out_path = BASE_DIR / "data" / "drive_status.json"
         out_path.parent.mkdir(parents=True, exist_ok=True)

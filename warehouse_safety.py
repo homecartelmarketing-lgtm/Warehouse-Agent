@@ -279,10 +279,19 @@ def validate_initial_rfq(text: str, *, require_core_specs: bool = True) -> tuple
         return False, "blocked messaging-app/off-platform keyword in initial RFQ"
 
     if require_core_specs:
+        import warehouse_specs
+
+        sp = warehouse_specs.load_specs(BASE_DIR)
         low = txt.lower()
-        has_size = ("18.5" in low and "64" in low) or "1,184" in low or "1184" in low
-        has_wind = "75" in low
-        has_steel = "q355b" in low
+        w_tok = f"{sp['width_m']:g}".lower()
+        l_tok = f"{sp['length_m']:g}".lower()
+        area_int = str(int(round(warehouse_specs.footprint_m2(sp))))
+        area_comma = f"{int(round(warehouse_specs.footprint_m2(sp))):,}"
+        wind_tok = str(sp['wind_speed_ms']).lower()
+        steel_tok = str(sp['main_steel_grade']).split()[0].lower()
+        has_size = (w_tok in low and l_tok in low) or area_comma in low or area_int in low
+        has_wind = wind_tok in low
+        has_steel = steel_tok in low
         has_platform = "alibaba" in low
         if not (has_size and has_wind and has_steel and has_platform):
             return False, "initial RFQ missing required warehouse specs or Alibaba-only note"

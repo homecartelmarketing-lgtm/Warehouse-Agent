@@ -191,21 +191,22 @@ def _read_hermes_schedule(profile_dir: Path, base_dir: Path | None = None) -> di
     raw = _read_json_file(jobs_path)
     raw_jobs = raw.get('jobs') if isinstance(raw.get('jobs'), list) else []
 
-    # Fallback to built-in standalone scheduler when Hermes ticker is not active
-    if not ticker_alive:
-        root = Path(base_dir) if base_dir else BASE_DIR
-        builtin_path = root / 'data' / 'scheduler_jobs.json'
-        if builtin_path.exists():
-            braw = _read_json_file(builtin_path)
-            bjobs = braw.get('jobs') if isinstance(braw.get('jobs'), list) else []
-            if bjobs:
-                scheduler_kind = 'built-in'
-                raw_jobs = bjobs
-                ticker_heartbeat = str(braw.get('ticker_heartbeat') or '')
-                try:
-                    ticker_alive = (time.time() - builtin_path.stat().st_mtime) <= 180.0
-                except OSError:
-                    ticker_alive = False
+    # Prefer freshly-ticking built-in scheduler (e.g. standalone WarehouseAgent.exe)
+    # or fall back to it whenever Hermes ticker is not active.
+    root = Path(base_dir) if base_dir else BASE_DIR
+    builtin_path = root / 'data' / 'scheduler_jobs.json'
+    if builtin_path.exists():
+        braw = _read_json_file(builtin_path)
+        bjobs = braw.get('jobs') if isinstance(braw.get('jobs'), list) else []
+        try:
+            builtin_alive = (time.time() - builtin_path.stat().st_mtime) <= 180.0
+        except OSError:
+            builtin_alive = False
+        if bjobs and (builtin_alive or not ticker_alive):
+            scheduler_kind = 'built-in'
+            raw_jobs = bjobs
+            ticker_heartbeat = str(braw.get('ticker_heartbeat') or '')
+            ticker_alive = builtin_alive
 
     jobs: list[dict[str, Any]] = []
     for item in raw_jobs:

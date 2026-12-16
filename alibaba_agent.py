@@ -32,6 +32,7 @@ import warehouse_lock
 import warehouse_paths
 import warehouse_proxy
 import warehouse_safety
+import warehouse_specs
 import warehouse_state
 
 try:
@@ -94,7 +95,17 @@ def resolve_drawing_attachments(raw_atts: list[str], no_attachments: bool = Fals
     """Strictly allow ONLY local warehouse drawing files; hard-block Sherry PDF / quotation / price files."""
     if no_attachments:
         return []
-    items = raw_atts if raw_atts else [str(p) for p in DEFAULT_ATTACHMENTS]
+    if raw_atts:
+        items = raw_atts
+    else:
+        spec_draw = str(warehouse_specs.load_specs(BASE_DIR).get('drawing_file') or '').strip()
+        if spec_draw:
+            dp = Path(spec_draw)
+            if not dp.is_absolute():
+                dp = BASE_DIR / dp
+            items = [str(dp)]
+        else:
+            items = [str(p) for p in DEFAULT_ATTACHMENTS]
     attachments: list[Path] = []
     for raw_a in items:
         p = Path(raw_a).expanduser()
@@ -616,6 +627,11 @@ async def run_search(args) -> tuple[list[dict], str]:
                         else:
                             row['Outreach_Status'] = 'Skipped (Unqualified)'
                             row['Notes'] = f'LLM-rejected: {l_why}'
+                if row.get('Outreach_Status') == 'Pending':
+                    fit_score, rec_tier = warehouse_safety.score_factory(row)
+                    if rec_tier == 'Tier 1':
+                        row['Tier'] = 'Tier 1'
+                    row['Notes'] = f'[Fit {fit_score}/100] ' + (row.get('Notes') or '')
                 existing.append(row)
                 added_rows.append(row)
 
@@ -683,6 +699,14 @@ async def run_rfq(args, preferred_urls: set[str] | None = None, only_preferred: 
             preferred_targets.append((idx, r))
         elif not only_preferred:
             other_targets.append((idx, r))
+
+    other_targets.sort(
+        key=lambda item: (
+            0 if (item[1].get('Tier') or '').strip().lower() == 'tier 1' else 1,
+            -warehouse_safety.score_factory(item[1])[0],
+            item[0],
+        )
+    )
 
     contacted_names = [
         (r.get('Company_Name') or '').strip()

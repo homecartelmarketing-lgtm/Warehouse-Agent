@@ -23,6 +23,7 @@ def _default_state() -> dict[str, Any]:
         "rfq_recipient_hints": {},
         "needs_human": [],
         "transcripts": [],
+        "followup_sent": {},
         "keyword_index": 0,
         "pause_until": 0.0,
         "pause_reason": "",

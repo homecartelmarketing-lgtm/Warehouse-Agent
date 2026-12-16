@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import warehouse_paths
+import warehouse_specs
 from warehouse_safety import validate_initial_rfq, validate_outbound_reply
 
 DEFAULT_QWEN_MODEL = os.environ.get("WAREHOUSE_QWEN_MODEL", "qwen3.8-flash")
@@ -469,7 +470,7 @@ def draft_supplier_reply(
         "set should_reply=false and needs_human=true."
     )
     prompt = (
-        f"{FIXED_BUYER_FACTS}\n"
+        f"{warehouse_specs.render_buyer_facts()}\n"
         f"APPROVED PLAYBOOK RULES:\n{rules_block}\n\n"
         f"TASK MODE: {mode_hint}\n"
         "Return strict JSON: "
@@ -581,7 +582,7 @@ def draft_personalized_rfq(
     style_guide = _RFQ_STYLE_GUIDES[int(style_index) % len(_RFQ_STYLE_GUIDES)]
 
     prompt = (
-        f"{FIXED_BUYER_FACTS}\n"
+        f"{warehouse_specs.render_buyer_facts()}\n"
         "TASK: Write ONE unique, natural, polite initial RFQ inquiry tailored to this supplier so consecutive inquiries do not look copy-pasted.\n"
         f"{style_guide}\n"
         "STRICT RULES:\n"

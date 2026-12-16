@@ -18,7 +18,7 @@
         </svg>
         <div class="brand-copy">
           <h1 class="brand-title">Warehouse Agent</h1>
-          <span class="brand-scope">18.5m × 64.0m Steel Sourcing · Manila (+08:00)</span>
+          <span class="brand-scope" id="brand-scope">18.5m × 64.0m Steel Sourcing · Manila (+08:00)</span>
         </div>
       </div>
 
@@ -28,9 +28,9 @@
           <span class="pill-label">Chrome :9225</span>
           <strong class="pill-value" id="val-chrome">Checking</strong>
         </span>
-        <span class="pill" id="pill-hermes" title="Hermes cron scheduler heartbeat">
+        <span class="pill" id="pill-hermes" title="Background cron scheduler">
           <span class="dot"></span>
-          <span class="pill-label">Hermes</span>
+          <span class="pill-label">Scheduler</span>
           <strong class="pill-value" id="val-hermes">Checking</strong>
         </span>
         <span class="pill" id="pill-network" title="Alibaba browser network route">
@@ -38,9 +38,14 @@
           <span class="pill-label">Route</span>
           <strong class="pill-value" id="val-network">Direct</strong>
         </span>
-        <span class="pill" id="pill-quota" title="Daily warm-up RFQ send cap">
+        <span class="pill" id="pill-quota" title="Daily RFQ send cap (editable in Specs & Settings)">
           <span class="pill-label">Today</span>
-          <strong class="pill-value mono" id="val-quota">0 / 5</strong>
+          <strong class="pill-value mono" id="val-quota">0 / 15</strong>
+        </span>
+        <span class="pill" id="pill-telegram" title="Telegram phone alert bot">
+          <span class="dot"></span>
+          <span class="pill-label">Telegram</span>
+          <strong class="pill-value" id="val-telegram">Off</strong>
         </span>
       </div>
 
@@ -60,6 +65,15 @@
       </div>
     </header>
 
+    <!-- Primary Workspace Navigation -->
+    <nav class="view-nav" id="view-nav" role="tablist" aria-label="Dashboard sections">
+      <button type="button" class="view-tab active" data-view="dispatch" role="tab" aria-selected="true">Dispatch &amp; Pipeline</button>
+      <button type="button" class="view-tab" data-view="scorecard" role="tab" aria-selected="false">
+        Quote Scorecard <span class="nav-count mono" id="nav-quoted-count">0</span>
+      </button>
+      <button type="button" class="view-tab" data-view="settings" role="tab" aria-selected="false">Specs, Quota &amp; Accounts</button>
+    </nav>
+
     <!-- Alert Banner (Only visible when paused, login needed, or restricted) -->
     <section class="alert-banner hidden" id="alert-banner" role="alert">
       <div class="alert-body">
@@ -75,13 +89,14 @@
       <div class="alert-actions" id="alert-actions"></div>
     </section>
 
-    <main class="main-grid">
+    <!-- ==================== VIEW 1: DISPATCH & PIPELINE ==================== -->
+    <main class="main-grid" id="view-dispatch">
       <!-- Primary Panel: Next Moves & 09:00-20:00 Manila Dispatch Timeline -->
       <section class="panel panel-schedule">
         <div class="panel-head">
           <div>
             <h2 class="panel-title">Dispatch Schedule</h2>
-            <p class="panel-sub" id="schedule-summary">Loading Hermes cron schedule…</p>
+            <p class="panel-sub" id="schedule-summary">Loading scheduler…</p>
           </div>
           <div class="clock-readout">
             <span class="clock-label">Manila</span>
@@ -89,7 +104,6 @@
           </div>
         </div>
 
-        <!-- Signature Element: 09:00-20:00 Day Timeline -->
         <div class="timeline-wrap" aria-label="Daily active dispatch window from 09:00 to 20:00 Manila time">
           <div class="timeline-legend">
             <span><i class="swatch swatch-autopilot"></i>Autopilot (hourly 9–19)</span>
@@ -103,7 +117,6 @@
           <div class="timeline-axis" id="timeline-axis"></div>
         </div>
 
-        <!-- Live Countdown Rows -->
         <div class="schedule-list" id="schedule-list">
           <div class="skeleton-row"></div>
           <div class="skeleton-row"></div>
@@ -111,14 +124,13 @@
         </div>
       </section>
 
-      <!-- Right Column: Controls + Attention Queue -->
+      <!-- Right Column: Controls + Account Switcher + Attention Queue -->
       <div class="side-stack">
-        <!-- Quick Controls Panel -->
         <section class="panel">
           <div class="panel-head">
             <div>
               <h2 class="panel-title">Manual Controls</h2>
-              <p class="panel-sub" id="next-target-hint">Checking next Pending fabricator…</p>
+              <p class="panel-sub" id="next-target-hint">Checking highest-scored Pending fabricator…</p>
             </div>
             <span class="sync-stamp mono" id="last-sync">—</span>
           </div>
@@ -144,10 +156,23 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
               Reply Inbox Now (Live)
             </button>
+            <button type="button" class="btn btn-secondary" id="btn-followup" data-action="followup-live" data-confirm="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+              <span id="label-followup">72h Follow-Up (0)</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="btn-switch-account">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/></svg>
+              Switch Account (Fresh)
+            </button>
             <button type="button" class="btn btn-primary" id="btn-live-rfq" data-action="drive-live-1" data-confirm="true">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
               Send 1 Live RFQ
             </button>
+          </div>
+
+          <div class="account-activate-bar hidden" id="activate-bar">
+            <span>Signed in inside the fresh Chrome :9225 window?</span>
+            <button type="button" class="btn btn-primary" id="btn-activate-account">Verify &amp; Activate Account</button>
           </div>
 
           <div class="job-runner hidden" id="job-runner">
@@ -159,7 +184,6 @@
           </div>
         </section>
 
-        <!-- Attention Queue Panel -->
         <section class="panel">
           <div class="panel-head">
             <div>
@@ -174,7 +198,7 @@
         </section>
       </div>
 
-      <!-- KPI Strip (Typography-driven, reconciled directly from CSV rows) -->
+      <!-- KPI Strip -->
       <section class="kpi-bar" aria-label="Supplier pipeline summary">
         <div class="kpi-item">
           <span class="kpi-label">Total Fabricators</span>
@@ -193,21 +217,21 @@
           <span class="kpi-value mono" id="kpi-pending">0</span>
         </div>
         <div class="kpi-item">
+          <span class="kpi-label">Silent &gt;=72h</span>
+          <span class="kpi-value mono" id="kpi-silent">0</span>
+        </div>
+        <div class="kpi-item">
           <span class="kpi-label">Filtered Out</span>
           <span class="kpi-value mono kpi-muted" id="kpi-skipped">0</span>
         </div>
-        <div class="kpi-item">
-          <span class="kpi-label">Playbook Rules</span>
-          <span class="kpi-value mono" id="kpi-playbook">0</span>
-        </div>
       </section>
 
-      <!-- Supplier Pipeline & Quote Comparison Table -->
+      <!-- Supplier Pipeline Table -->
       <section class="panel panel-full">
         <div class="panel-head panel-head-wrap">
           <div>
-            <h2 class="panel-title">Supplier Pipeline &amp; FOB Quote Tracker</h2>
-            <p class="panel-sub">Internal benchmark row (#0) stays local-only and is never shared with suppliers.</p>
+            <h2 class="panel-title">Supplier Pipeline &amp; Fit Ranking</h2>
+            <p class="panel-sub">Pending fabricators are automatically ordered by Tier 1 and Fit Score (0–100).</p>
           </div>
           <div class="table-controls">
             <div class="tab-group" id="filter-tabs" role="tablist" aria-label="Filter suppliers by status">
@@ -227,13 +251,13 @@
               <tr>
                 <th class="num">#</th>
                 <th>Supplier</th>
+                <th class="num">Fit</th>
                 <th>Tier</th>
                 <th>FOB Port</th>
                 <th>Status</th>
                 <th>Sent</th>
                 <th class="num">Q355B $/T</th>
                 <th class="num">Tons</th>
-                <th class="num">Base FOB $</th>
                 <th class="num">All-In $/T</th>
                 <th>Notes</th>
               </tr>
@@ -256,6 +280,7 @@
             <button type="button" class="tab active" data-log="ALL" role="tab" aria-selected="true">All</button>
             <button type="button" class="tab" data-log="DRIVE" role="tab">Autopilot</button>
             <button type="button" class="tab" data-log="WATCH" role="tab">Inbox</button>
+            <button type="button" class="tab" data-log="FOLLOWUP" role="tab">Follow-Up</button>
             <button type="button" class="tab" data-log="WATCHDOG" role="tab">Watchdog</button>
             <button type="button" class="tab" data-log="ALERTS" role="tab">Alerts</button>
           </div>
@@ -265,9 +290,200 @@
         </div>
       </section>
     </main>
+
+    <!-- ==================== VIEW 2: QUOTE SCORECARD & PDF/EXCEL PARSER ==================== -->
+    <main class="main-grid hidden" id="view-scorecard">
+      <section class="panel panel-full">
+        <div class="panel-head panel-head-wrap">
+          <div>
+            <h2 class="panel-title">Upload &amp; Auto-Parse Supplier Quote (PDF / Excel)</h2>
+            <p class="panel-sub">Extracts USD/ton, steel tonnage, FOB total, 40'HQ containers, and checks for thin-steel or Q235B red flags.</p>
+          </div>
+          <a href="/api/export/quotes.xlsx" class="btn btn-primary" download>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export Comparison (.xlsx)
+          </a>
+        </div>
+
+        <form class="inline-form" id="form-parse-quote">
+          <label class="field">
+            <span>Supplier Factory</span>
+            <select id="quote-company-select" class="input" required></select>
+          </label>
+          <label class="field">
+            <span>Supplier Quotation File (.pdf / .xlsx)</span>
+            <input type="file" id="quote-file-input" class="input" accept=".pdf,.xlsx,.xlsm,.csv,.txt" required />
+          </label>
+          <div class="field field-btn">
+            <button type="submit" class="btn btn-primary" id="btn-parse-quote">Parse &amp; Save to CSV</button>
+          </div>
+        </form>
+        <div id="quote-parse-result" class="parse-result hidden"></div>
+      </section>
+
+      <section class="panel panel-full">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Apples-to-Apples Quote Scorecard &amp; Philippines Landed Cost</h2>
+            <p class="panel-sub" id="landed-assumptions">Includes estimated 40'HQ ocean freight to Manila + customs/brokerage. Row #0 benchmark stays strictly local.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Supplier</th>
+                <th>Verdict</th>
+                <th class="num">Fit</th>
+                <th class="num">Q355B $/T</th>
+                <th class="num">Tons</th>
+                <th class="num">Base FOB $</th>
+                <th class="num">All-In $/T</th>
+                <th class="num">40'HQ</th>
+                <th class="num">Est. Landed PH $</th>
+                <th class="num">vs Bench $/T</th>
+                <th>Engineering Flags / Notes</th>
+              </tr>
+            </thead>
+            <tbody id="scorecard-tbody">
+              <tr><td colspan="12" class="empty-cell">No supplier quotes parsed yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== VIEW 3: PROJECT SPECS, QUOTA & ACCOUNTS ==================== -->
+    <main class="main-grid hidden" id="view-settings">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Daily Quota &amp; Warehouse Project Specs</h2>
+            <p class="panel-sub">Saving updates <code>project_specs.json</code>, <code>rfq_template.txt</code>, and Qwen reply facts immediately.</p>
+          </div>
+        </div>
+
+        <form id="form-specs" class="form-grid">
+          <label class="field field-span2">
+            <span>Project Name</span>
+            <input type="text" name="project_name" class="input" />
+          </label>
+          <label class="field">
+            <span>Daily RFQ Cap (per day)</span>
+            <select name="daily_cap" class="input">
+              <option value="5">5 / day (Conservative)</option>
+              <option value="10">10 / day (Moderate)</option>
+              <option value="15">15 / day (Default — Real Google Acct)</option>
+              <option value="20">20 / day (Fast)</option>
+              <option value="25">25 / day (High Volume)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Batch per Hour (max 5)</span>
+            <input type="number" name="batch_size" min="1" max="5" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Delay Between Sends (sec)</span>
+            <input type="number" name="delay_seconds" min="8" max="180" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Follow-Up After (days silent)</span>
+            <input type="number" name="followup_after_days" min="2" max="14" class="input mono" />
+          </label>
+
+          <label class="field">
+            <span>Width (m)</span>
+            <input type="number" step="0.1" name="width_m" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Length (m)</span>
+            <input type="number" step="0.1" name="length_m" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Clear Height Base (m)</span>
+            <input type="number" step="0.5" name="clear_height_base_m" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Clear Height Alt (m)</span>
+            <input type="number" step="0.5" name="clear_height_alt_m" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Design Wind Speed (m/s)</span>
+            <input type="number" name="wind_speed_ms" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Min Steel Weight Flag (Tons)</span>
+            <input type="number" step="1" name="min_expected_steel_tons" class="input mono" />
+          </label>
+
+          <label class="field field-span2">
+            <span>Main Steel Grade</span>
+            <input type="text" name="main_steel_grade" class="input" />
+          </label>
+          <label class="field field-span2">
+            <span>Surface Protection</span>
+            <input type="text" name="surface_spec" class="input" />
+          </label>
+          <label class="field">
+            <span>Est. Freight / 40'HQ (USD)</span>
+            <input type="number" name="est_ocean_freight_per_40hq_usd" class="input mono" />
+          </label>
+          <label class="field">
+            <span>Est. PH Clearance / Duty (%)</span>
+            <input type="number" step="0.5" name="est_ph_clearance_pct" class="input mono" />
+          </label>
+
+          <div class="field field-span2">
+            <button type="submit" class="btn btn-primary">Save Specs &amp; Sync RFQ Template</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="side-stack">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Active Warehouse Drawing</h2>
+              <p class="panel-sub">Strictly allows drawing images/CAD (.png, .jpg, .webp, .dwg, .dxf). Quotation PDFs are hard-blocked.</p>
+            </div>
+          </div>
+          <p class="meta-line">Current attachment: <code id="current-drawing-file">assets/warehouse_drawing.png</code></p>
+          <form id="form-upload-drawing" class="inline-form">
+            <input type="file" id="drawing-file-input" class="input" accept=".png,.jpg,.jpeg,.webp,.dwg,.dxf" required />
+            <button type="submit" class="btn btn-secondary">Upload New Drawing</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Alibaba Account Profile</h2>
+              <p class="panel-sub">1-click switch creates a brand-new blank Chrome profile with zero leftover cookies.</p>
+            </div>
+          </div>
+          <p class="meta-line">Active profile: <code id="current-profile-dir">—</code></p>
+          <div class="control-grid">
+            <button type="button" class="btn btn-secondary" id="btn-switch-account-2">Switch to Fresh Account</button>
+            <button type="button" class="btn btn-primary" id="btn-activate-account-2">Verify &amp; Activate Account</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Telegram Phone Bot (Free, PC-Hosted)</h2>
+              <p class="panel-sub">Set <code>TELEGRAM_BOT_TOKEN</code> &amp; <code>TELEGRAM_CHAT_ID</code> in <code>.env</code> for instant alerts + <code>/status</code>, <code>/pause</code>, <code>/resume</code>, <code>/send1</code>, <code>/quotes</code>.</p>
+            </div>
+          </div>
+          <p class="meta-line">Bot status: <strong id="telegram-status-text">Not configured</strong></p>
+          <button type="button" class="btn btn-secondary" id="btn-test-telegram">Send Test Telegram Alert</button>
+        </section>
+      </div>
+    </main>
   </div>
 
-  <!-- Confirmation Dialog (Native <dialog> for protected live actions) -->
+  <!-- Confirmation Dialog -->
   <dialog class="modal" id="confirm-dialog">
     <form method="dialog" class="modal-card">
       <h3 class="modal-title" id="modal-title">Confirm Action</h3>

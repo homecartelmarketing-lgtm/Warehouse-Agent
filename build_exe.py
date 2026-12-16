@@ -52,15 +52,20 @@ def build() -> int:
         '--name', 'WarehouseAgent',
         '--add-data', f'{ROOT / "ui"};ui',
         '--collect-submodules', 'websockets',
+        '--collect-submodules', 'pdfplumber',
+        '--collect-submodules', 'openpyxl',
         '--hidden-import', 'alibaba_agent',
         '--hidden-import', 'warehouse_jobs',
         '--hidden-import', 'warehouse_llm',
         '--hidden-import', 'warehouse_lock',
         '--hidden-import', 'warehouse_paths',
         '--hidden-import', 'warehouse_proxy',
+        '--hidden-import', 'warehouse_quotes',
         '--hidden-import', 'warehouse_safety',
         '--hidden-import', 'warehouse_scheduler',
+        '--hidden-import', 'warehouse_specs',
         '--hidden-import', 'warehouse_state',
+        '--hidden-import', 'warehouse_telegram',
         '--hidden-import', 'warehouse_ui',
         str(ROOT / 'warehouse_launcher.py'),
     ]
@@ -86,6 +91,8 @@ def build() -> int:
     # Create a clean blank .env (NEVER copy local secrets into portable bundle)
     shutil.copy2(ROOT / '.env.example', PORTABLE_DIR / '.env')
     shutil.copy2(ROOT / 'rfq_template.txt', PORTABLE_DIR / 'rfq_template.txt')
+    if (ROOT / 'project_specs.json').exists():
+        shutil.copy2(ROOT / 'project_specs.json', PORTABLE_DIR / 'project_specs.json')
     shutil.copy2(ROOT / 'suppliers_shortlist.csv', PORTABLE_DIR / 'suppliers_shortlist.csv')
     # Strictly copy ONLY warehouse_drawing.png (NEVER copy reference_quotation.pdf)
     shutil.copy2(ROOT / 'assets' / 'warehouse_drawing.png', PORTABLE_DIR / 'assets' / 'warehouse_drawing.png')

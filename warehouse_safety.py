@@ -133,10 +133,19 @@ _COMPANY_TYPE_WORDS = {
 }
 
 
+_COMPANY_GEO_WORDS = {
+    "china", "shandong", "qingdao", "hebei", "henan", "liaoning", "tianjin",
+    "shenyang", "jiangsu", "anhui", "guangdong", "foshan", "shanxi", "luoyang",
+    "shanghai", "zhejiang", "wuhan", "beijing", "dalian", "suzhou", "hangzhou",
+    "zhengzhou", "guangzhou", "shijiazhuang", "rizhao", "ningbo", "shenzhen",
+    "zhucheng", "hubei", "sichuan", "fujian", "xiamen", "province", "city",
+}
+
+
 def brand_tokens(name: str) -> set[str]:
-    """Distinctive (non-generic) tokens of a supplier name, used for duplicate detection."""
+    """Distinctive (non-generic, non-geographic) tokens of a supplier name, used for duplicate detection."""
     toks = set(_company_tokens(name)) - _COMPANY_STOPWORDS
-    distinctive = toks - _COMPANY_TYPE_WORDS
+    distinctive = toks - _COMPANY_TYPE_WORDS - _COMPANY_GEO_WORDS
     return distinctive or toks
 
 
@@ -147,15 +156,21 @@ def is_duplicate_company(a: str, b: str) -> bool:
         return False
     if na.lower() == nb.lower():
         return True
-    ba, bb = brand_tokens(na), brand_tokens(nb)
-    if not ba or not bb or not (ba & bb):
+    toks_a = set(_company_tokens(na)) - _COMPANY_STOPWORDS
+    toks_b = set(_company_tokens(nb)) - _COMPANY_STOPWORDS
+    ba = toks_a - _COMPANY_TYPE_WORDS - _COMPANY_GEO_WORDS
+    bb = toks_b - _COMPANY_TYPE_WORDS - _COMPANY_GEO_WORDS
+    # If either name has NO distinctive brand token (e.g. "Qingdao Steel Building"),
+    # only consider duplicate when full normalized token sets are near-identical.
+    if not ba or not bb:
+        union = toks_a | toks_b
+        return bool(union) and (len(toks_a & toks_b) / len(union)) >= 0.85
+    if not (ba & bb):
         return False
-    sa = set(_company_tokens(na)) - _COMPANY_STOPWORDS
-    sb = set(_company_tokens(nb)) - _COMPANY_STOPWORDS
-    union = sa | sb
+    union = toks_a | toks_b
     if not union:
         return False
-    jaccard = len(sa & sb) / len(union)
+    jaccard = len(toks_a & toks_b) / len(union)
     return jaccard >= 0.6 or ba == bb
 
 
@@ -299,10 +314,78 @@ def heuristic_screen_supplier(row: dict[str, Any], profile_lines: list[str]) -> 
     if "trading company" in blob and "manufacturer" not in blob and area_m2 < 5000:
         return False, "trading company without industrial factory"
 
+    name_low = name.lower()
+    audit_low = str(row.get("Verified_Audit") or "").lower()
+    has_top_audit = any(a in audit_low for a in ("intertek", "sgs", "tuv", "tüv", "bv", "bureau veritas"))
+    if ("trading co" in name_low or "international trade" in name_low) and not (has_top_audit and area_m2 >= 20000):
+        return False, "trading-company name without top third-party factory audit (>=20k m2)"
+
     if area_m2 >= 20000 and has_industrial and not reject_hits:
         return True, f"large industrial steel factory ({area_m2} m2)"
 
     return None, "requires LLM relevance check"
+
+
+def _parse_area_m2(raw: Any) -> int:
+    text = str(raw or "").strip()
+    if not text:
+        return 0
+    low = text.lower()
+    if "below" in low:
+        return 500
+    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text)]
+    if not nums:
+        return 0
+    return max(nums) if len(nums) == 1 else int(sum(nums[:2]) / 2)
+
+
+def _parse_int_first(raw: Any) -> int:
+    m = re.search(r"\d+", str(raw or ""))
+    return int(m.group(0)) if m else 0
+
+
+def score_factory(row: dict[str, Any]) -> tuple[int, str]:
+    """Deterministic 0-100 Factory Fit Score and recommended Tier (`Tier 1` if >=70 else `Tier 2`)."""
+    score = 0
+    audit = str(row.get("Verified_Audit") or "").lower()
+    if any(k in audit for k in ("tuv", "tüv", "sgs", "intertek", "bv", "bureau veritas", "ce", "en1090")):
+        score += 25
+    elif "verified" in audit:
+        score += 10
+
+    area = _parse_area_m2(row.get("Factory_Area_m2"))
+    if area >= 25000:
+        score += 25
+    elif area >= 10000:
+        score += 15
+    elif area >= 5000:
+        score += 8
+
+    rd = _parse_int_first(row.get("RD_Engineers"))
+    if rd >= 8:
+        score += 15
+    elif rd >= 3:
+        score += 8
+
+    yrs = _parse_int_first(row.get("Alibaba_Years"))
+    if yrs >= 5:
+        score += 15
+    elif yrs >= 2:
+        score += 8
+
+    resp = str(row.get("Response_Time") or "").lower()
+    m_h = re.search(r"(\d+)\s*h", resp)
+    if m_h and int(m_h.group(1)) <= 2:
+        score += 10
+    elif m_h and int(m_h.group(1)) <= 4:
+        score += 5
+
+    port = str(row.get("Nearest_FOB_Port") or "").lower()
+    if any(p in port for p in ("qingdao", "tianjin", "dalian", "shanghai", "rizhao")):
+        score += 10
+
+    score = min(100, score)
+    return score, ("Tier 1" if score >= 70 else "Tier 2")
 
 
 def load_approved_rules(playbook_path: Path = DEFAULT_PLAYBOOK) -> list[str]:

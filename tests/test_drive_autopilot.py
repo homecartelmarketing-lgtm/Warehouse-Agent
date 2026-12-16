@@ -212,9 +212,9 @@ def test_maybe_recover_login_cooldown_guards(tmp_path, monkeypatch):
 
 def test_drive_defaults_use_warmup_pacing_and_personalization(drive_env, monkeypatch):
     args = wj.build_parser().parse_args(["drive"])
-    assert args.batch == 2
-    assert args.daily_cap == 5
-    assert args.delay == 45.0
+    assert args.batch == 3
+    assert args.daily_cap == 15
+    assert args.delay == 30.0
     assert args.no_personalize is False
 
     day = datetime.date.today().isoformat()

@@ -28,6 +28,7 @@ import warehouse_jobs
 import warehouse_paths
 import warehouse_proxy
 import warehouse_scheduler
+import warehouse_telegram
 import warehouse_ui
 
 
@@ -109,12 +110,22 @@ def main(argv: list[str] | None = None) -> int:
             scheduler.start()
             print('[Scheduler] Built-in warm-up scheduler ACTIVE (Autopilot 9-19h, Inbox every 20m, Watchdog every 15m).')
 
+    runner = warehouse_ui.ActionRunner(app_dir)
     srv = warehouse_ui.create_server(
         host=opts.host,
         port=opts.port,
         base_dir=app_dir,
         cdp_port=opts.cdp_port,
+        runner=runner,
     )
+    tg_bot = warehouse_telegram.TelegramBotPoller(
+        base_dir=app_dir,
+        state_collector=lambda: warehouse_ui.collect_dashboard_state(base_dir=app_dir, cdp_port=opts.cdp_port, runner=runner),
+        action_starter=runner.start,
+    )
+    if tg_bot.start():
+        print('[Telegram] Bot poller ACTIVE (listening for /status, /pause, /resume, /send1, /quotes).')
+
     actual_url = f'http://{opts.host}:{srv.server_address[1]}'
     print('============================================================')
     print(f'  Warehouse Agent Running: {actual_url}')
@@ -131,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print('\nStopping Warehouse Agent...')
     finally:
+        tg_bot.stop()
         if scheduler is not None:
             scheduler.stop()
         srv.server_close()

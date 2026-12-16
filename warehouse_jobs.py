@@ -17,7 +17,9 @@ import warehouse_llm
 import warehouse_lock
 import warehouse_paths
 import warehouse_safety
+import warehouse_specs
 import warehouse_state
+import warehouse_telegram
 
 BASE_DIR = warehouse_paths.get_app_dir()
 LIVE_LOG = BASE_DIR / "data" / "warehouse_live.log"
@@ -214,6 +216,92 @@ def cmd_watch(args: argparse.Namespace) -> int:
     )
     res = asyncio.run(alibaba_agent.run_inbox(i_args))
     log_line("WATCH", f"Finished: {res}")
+    st_name = str((res or {}).get("status") or "")
+    if st_name == "restricted":
+        warehouse_telegram.notify_event("restricted", "Alibaba account restriction detected in Message Center (paused 24h).", base_dir=BASE_DIR)
+    elif st_name == "login_required":
+        warehouse_telegram.notify_event("login", "Alibaba login required in Chrome :9225 (Message Center).", base_dir=BASE_DIR)
+    elif st_name == "captcha":
+        warehouse_telegram.notify_event("captcha", "CAPTCHA detected in Alibaba Message Center.", base_dir=BASE_DIR)
+    elif int((res or {}).get("quotes_updated") or 0) > 0:
+        warehouse_telegram.notify_event("quote", f"{res['quotes_updated']} new supplier quote(s) extracted into suppliers_shortlist.csv!", base_dir=BASE_DIR)
+    return 0
+
+
+def find_followup_candidates(
+    rows: list[dict[str, Any]],
+    state: dict[str, Any],
+    today: datetime.date | None = None,
+    min_days: int = 3,
+) -> list[dict[str, Any]]:
+    """Return silent Sent factories whose Date_Sent is >= min_days old and never followed up."""
+    ref_day = today or datetime.date.today()
+    already = state.get("followup_sent") if isinstance(state.get("followup_sent"), dict) else {}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        status = (r.get("Outreach_Status") or "").strip().lower()
+        if status not in ("sent", "sent (verify)"):
+            continue
+        company = (r.get("Company_Name") or "").strip()
+        if not company or company.lower() in {k.lower() for k in already}:
+            continue
+        raw_date = (r.get("Date_Sent") or "").strip()[:10]
+        try:
+            sent_dt = datetime.date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        if (ref_day - sent_dt).days >= int(min_days):
+            out.append(r)
+    out.sort(key=lambda r: (0 if (r.get("Tier") or "").strip().lower() == "tier 1" else 1, -warehouse_safety.score_factory(r)[0]))
+    return out
+
+
+def cmd_followup(args: argparse.Namespace) -> int:
+    """Send 1 polite follow-up nudge to silent Sent factories (>=3 days old, max once per factory)."""
+    state = warehouse_state.load_state()
+    paused, why = warehouse_safety.is_automation_paused(BASE_DIR, state)
+    if paused and args.send and not args.ignore_pause:
+        log_line("FOLLOWUP", f"Skipped live follow-up (paused: {why})")
+        return 0
+    specs = warehouse_specs.load_specs(BASE_DIR)
+    min_days = int(args.days or specs.get("followup_after_days") or 3)
+    csv_path = BASE_DIR / "suppliers_shortlist.csv"
+    rows = alibaba_agent.load_csv(csv_path)
+    day_str = datetime.date.today().isoformat()
+    sent_today = count_sent_on_day(rows, day_str)
+    daily_cap = int(args.daily_cap or specs.get("daily_cap") or 15)
+    remaining = max(0, daily_cap - sent_today) if args.send else int(args.limit)
+    allowed = min(int(args.limit), remaining)
+    candidates = find_followup_candidates(rows, state, min_days=min_days)[:allowed]
+    log_line("FOLLOWUP", f"Eligible silent suppliers (>={min_days}d): {len(candidates)} (send={args.send}, remaining_cap={remaining})")
+    if not candidates:
+        return 0
+    w, l = specs["width_m"], specs["length_m"]
+    msg = (
+        f"Hello Team, just following up on our {w:g}m x {l:g}m steel structure warehouse inquiry "
+        f"({specs['wind_speed_ms']} m/s wind, {specs['main_steel_grade']}). "
+        "Please let us know when we can expect your itemized FOB USD/ton breakdown here in Alibaba Message Center. Thank you!"
+    )
+    sent_count = 0
+    for r in candidates:
+        company = (r.get("Company_Name") or "").strip()
+        r_args = argparse.Namespace(
+            port=args.port,
+            profile_dir=getattr(args, "profile_dir", ""),
+            csv=str(csv_path),
+            company=company,
+            message=msg,
+            attachment=[],
+            drawing=[],
+            no_attachments=True,
+            send=bool(args.send),
+        )
+        ok = asyncio.run(alibaba_agent.run_reply(r_args))
+        if ok and args.send:
+            state.setdefault("followup_sent", {})[company] = day_str
+            warehouse_state.save_state(state)
+            sent_count += 1
+    log_line("FOLLOWUP", f"Completed follow-up batch: sent={sent_count}/{len(candidates)}")
     return 0
 
 
@@ -452,12 +540,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("watchdog")
 
+    specs = warehouse_specs.load_specs(BASE_DIR)
+    default_cap = int(specs.get("daily_cap") or 15)
+    default_batch = int(specs.get("batch_size") or 3)
+    default_delay = float(specs.get("delay_seconds") or 30.0)
+
     p_drive = sub.add_parser("drive", help="Autopilot cycle: top-up verified supplier search -> capped live RFQ batch with warehouse_drawing.png")
-    p_drive.add_argument("--tier", default="", help="Restrict RFQ batch to one tier (default: any Pending row, CSV order)")
+    p_drive.add_argument("--tier", default="", help="Restrict RFQ batch to one tier (default: any Pending row, best fit score first)")
     p_drive.add_argument("--min-pending", type=int, default=8, help="Keep at least this many Pending suppliers; search when below (default 8)")
-    p_drive.add_argument("--batch", type=int, default=2, help="Max Contact Supplier sends per cycle (default 2)")
-    p_drive.add_argument("--daily-cap", type=int, default=5, help="Max Contact Supplier sends per calendar day across all cycles (default 5)")
-    p_drive.add_argument("--delay", type=float, default=45.0, help="Seconds between sends (min 8.0 enforced)")
+    p_drive.add_argument("--batch", type=int, default=default_batch, help=f"Max Contact Supplier sends per cycle (default {default_batch})")
+    p_drive.add_argument("--daily-cap", type=int, default=default_cap, help=f"Max Contact Supplier sends per calendar day (default {default_cap})")
+    p_drive.add_argument("--delay", type=float, default=default_delay, help=f"Seconds between sends (min 8.0 enforced; default {default_delay})")
     p_drive.add_argument("--harvest-pages", type=int, default=1)
     p_drive.add_argument("--harvest-profiles", type=int, default=6)
     p_drive.add_argument("--backend", choices=("qwen", "agy"), default="qwen")
@@ -466,6 +559,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_drive.add_argument("--no-harvest", action="store_true", help="Skip the search top-up phase")
     p_drive.add_argument("--send", action="store_true", help="Actually click Send inquiry (default is dry-run: 1-form fill, no Send)")
     p_drive.add_argument("--ignore-pause", action="store_true")
+
+    p_fu = sub.add_parser("followup", help="Send 1 polite follow-up nudge to silent Sent factories (>=3 days old)")
+    p_fu.add_argument("--days", type=int, default=0)
+    p_fu.add_argument("--limit", type=int, default=3)
+    p_fu.add_argument("--daily-cap", type=int, default=0)
+    p_fu.add_argument("--send", action="store_true")
+    p_fu.add_argument("--ignore-pause", action="store_true")
 
     p_opt = sub.add_parser("harness-opt")
     p_opt.add_argument("--dry-run", action="store_true")
@@ -489,6 +589,8 @@ def main() -> int:
         args.delay = max(8.0, float(args.delay))
         args.batch = max(1, min(int(args.batch), 5))
         return cmd_drive(args)
+    if args.job == "followup":
+        return cmd_followup(args)
     if args.job == "watchdog":
         run_watchdog(BASE_DIR, port=args.port)
         return 0

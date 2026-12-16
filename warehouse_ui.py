@@ -11,6 +11,8 @@ warehouse_state.json, and warehouse_live.log.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import base64
 import datetime
 import json
 import mimetypes
@@ -31,14 +33,17 @@ import alibaba_agent
 import warehouse_jobs
 import warehouse_paths
 import warehouse_proxy
+import warehouse_quotes
 import warehouse_safety
+import warehouse_specs
 import warehouse_state
+import warehouse_telegram
 
 BASE_DIR = warehouse_paths.get_app_dir()
 UI_DIR = warehouse_paths.get_bundle_dir() / 'ui'
 DEFAULT_HOST = '127.0.0.1'
 DEFAULT_PORT = 8787
-DEFAULT_DAILY_CAP = 5
+DEFAULT_DAILY_CAP = 15
 
 JOB_META: dict[str, tuple[str, str]] = {
     'warehouse-autopilot': (
@@ -331,6 +336,9 @@ class ActionRunner:
         return sys.executable
 
     def build_command(self, action: str) -> tuple[str, list[str]]:
+        specs = warehouse_specs.load_specs(self.base_dir)
+        cap = str(specs.get('daily_cap') or DEFAULT_DAILY_CAP)
+        delay = str(specs.get('delay_seconds') or 30)
         mapping: dict[str, tuple[str, list[str]]] = {
             'launch': ('Launch Chrome :9225', warehouse_paths.build_subcommand('agent', 'launch', base_dir=self.base_dir)),
             'check-login': ('Check Alibaba Login', warehouse_paths.build_subcommand('agent', 'check-login', base_dir=self.base_dir)),
@@ -342,7 +350,11 @@ class ActionRunner:
             ),
             'drive-live-1': (
                 'Send 1 Live RFQ',
-                warehouse_paths.build_subcommand('jobs', 'drive', '--send', '--no-harvest', '--batch', '1', '--daily-cap', str(DEFAULT_DAILY_CAP), '--delay', '45', base_dir=self.base_dir),
+                warehouse_paths.build_subcommand('jobs', 'drive', '--send', '--no-harvest', '--batch', '1', '--daily-cap', cap, '--delay', delay, base_dir=self.base_dir),
+            ),
+            'followup-live': (
+                'Send 72h Follow-Up Nudges (up to 3)',
+                warehouse_paths.build_subcommand('jobs', 'followup', '--send', '--limit', '3', base_dir=self.base_dir),
             ),
         }
         if action not in mapping:
@@ -426,11 +438,12 @@ def collect_dashboard_state(
         if st in ('Sent', 'Sent (Verify)', 'Quoted', 'Replied - Clarifying'):
             sent_companies.append(str(r.get('Company_Name') or ''))
 
-    next_pending: dict[str, str] | None = None
-    for r in rows:
+    pending_candidates: list[tuple[int, int, int, dict[str, str]]] = []
+    for idx_r, r in enumerate(rows):
         st = (r.get('Outreach_Status') or 'Unknown').strip()
         rank = str(r.get('Rank') or '').strip()
         company = str(r.get('Company_Name') or '').strip()
+        fit_score, _ = warehouse_safety.score_factory(r)
         if st == 'Quoted (Ref Only)' or rank == '0':
             counts['benchmark'] += 1
             bucket = 'benchmark'
@@ -443,10 +456,10 @@ def collect_dashboard_state(
         elif st == 'Pending':
             counts['pending'] += 1
             bucket = 'pending'
-            if next_pending is None:
-                is_dup = any(warehouse_safety.is_duplicate_company(company, existing) for existing in sent_companies)
-                if not is_dup:
-                    next_pending = {'rank': rank, 'company': company, 'tier': str(r.get('Tier') or '')}
+            is_dup = any(warehouse_safety.is_duplicate_company(company, existing) for existing in sent_companies)
+            if not is_dup:
+                tier_pri = 0 if str(r.get('Tier') or '').strip().lower() == 'tier 1' else 1
+                pending_candidates.append((tier_pri, -fit_score, idx_r, {'rank': rank, 'company': company, 'tier': str(r.get('Tier') or ''), 'fit_score': fit_score}))
         else:
             counts['skipped'] += 1
             bucket = 'skipped'
@@ -454,6 +467,7 @@ def collect_dashboard_state(
         normalized_rows.append({
             'rank': rank,
             'tier': str(r.get('Tier') or '').strip(),
+            'fit_score': fit_score,
             'company': company,
             'location': str(r.get('Location') or '').strip(),
             'port': str(r.get('Nearest_FOB_Port') or '').strip(),
@@ -468,12 +482,18 @@ def collect_dashboard_state(
             'all_in_usd_t': str(r.get('All_In_USD_per_Ton') or '').strip(),
             'mezz_a_usd': str(r.get('Mezzanine_OptA_USD') or '').strip(),
             'mezz_b_usd': str(r.get('Mezzanine_OptB_USD') or '').strip(),
+            'containers_40hq': str(r.get('Containers_40HQ') or '').strip(),
             'lead_days': str(r.get('Lead_Time_Days') or '').strip(),
             'notes': str(r.get('Notes') or '').strip(),
             'profile_url': str(r.get('Profile_URL') or '').strip(),
             'grade': _grade_quote(r),
         })
 
+    pending_candidates.sort(key=lambda t: (t[0], t[1], t[2]))
+    next_pending = pending_candidates[0][3] if pending_candidates else None
+
+    specs = warehouse_specs.load_specs(root)
+    daily_cap = int(specs.get('daily_cap') or DEFAULT_DAILY_CAP)
     today_str = datetime.date.today().isoformat()
     sent_today = warehouse_jobs.count_sent_on_day(rows, today_str)
 
@@ -487,6 +507,9 @@ def collect_dashboard_state(
     needs_human = wstate.get('needs_human') if isinstance(wstate.get('needs_human'), list) else []
     transcripts = wstate.get('transcripts') if isinstance(wstate.get('transcripts'), list) else []
     playbook_info = _parse_playbook_sections(root / 'docs' / 'learned_playbook.md')
+    followup_list = warehouse_jobs.find_followup_candidates(
+        rows, wstate, min_days=int(specs.get('followup_after_days') or 3)
+    )
 
     chrome = _probe_chrome(cdp_port)
     proxy = _probe_proxy(root)
@@ -494,12 +517,18 @@ def collect_dashboard_state(
     drive_status = _read_json_file(data_dir / 'drive_status.json')
     watchdog_status = _read_json_file(data_dir / 'watchdog_status.json')
     logs = _read_log_tail(data_dir / 'warehouse_live.log', max_lines=80)
+    scorecard = warehouse_quotes.build_scorecard_rows(rows, specs)
 
     return {
         'server_time': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
         'project_dir': str(root),
+        'profile_dir': str(alibaba_agent.resolve_profile_dir()),
         'chrome': chrome,
         'proxy': proxy,
+        'telegram': {
+            'configured': warehouse_telegram.is_configured(root),
+        },
+        'specs': specs,
         'pause': {
             'kill_switch': kill_switch,
             'cooldown_active': cooldown_active,
@@ -512,10 +541,15 @@ def collect_dashboard_state(
         'quota': {
             'today': today_str,
             'sent_today': sent_today,
-            'daily_cap': DEFAULT_DAILY_CAP,
-            'remaining': max(0, DEFAULT_DAILY_CAP - sent_today),
-            'batch_max': 2,
-            'delay_seconds': 45,
+            'daily_cap': daily_cap,
+            'remaining': max(0, daily_cap - sent_today),
+            'batch_max': int(specs.get('batch_size') or 3),
+            'delay_seconds': int(specs.get('delay_seconds') or 30),
+        },
+        'followup': {
+            'eligible_count': len(followup_list),
+            'after_days': int(specs.get('followup_after_days') or 3),
+            'candidates': [{'rank': r.get('Rank', ''), 'company': r.get('Company_Name', ''), 'date_sent': r.get('Date_Sent', '')} for r in followup_list[:10]],
         },
         'schedule': schedule,
         'pipeline': {
@@ -523,6 +557,7 @@ def collect_dashboard_state(
             'next_pending': next_pending,
             'rows': normalized_rows,
         },
+        'scorecard': scorecard,
         'attention': {
             'needs_human': needs_human[-20:],
             'needs_human_count': len(needs_human),
@@ -590,9 +625,9 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
-        def _read_json_body(self) -> dict[str, Any]:
+        def _read_json_body(self, max_bytes: int = 20 * 1024 * 1024) -> dict[str, Any]:
             length = int(self.headers.get('Content-Length') or 0)
-            if length <= 0 or length > 65536:
+            if length <= 0 or length > max_bytes:
                 return {}
             raw = self.rfile.read(length)
             try:
@@ -612,6 +647,17 @@ def make_handler(
                     runner=action_runner,
                 )
                 self._send_json(HTTPStatus.OK, state)
+                return
+            if path == '/api/export/quotes.xlsx':
+                rows = alibaba_agent.load_csv(root / 'suppliers_shortlist.csv')
+                specs = warehouse_specs.load_specs(root)
+                blob = warehouse_quotes.export_comparison_xlsx(rows, specs)
+                self.send_response(HTTPStatus.OK)
+                self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                self.send_header('Content-Disposition', 'attachment; filename="warehouse_quotes_comparison.xlsx"')
+                self.send_header('Content-Length', str(len(blob)))
+                self.end_headers()
+                self.wfile.write(blob)
                 return
             if path in ('/', '/index.html', '/styles.css', '/app.js'):
                 self._send_static(path)
@@ -674,7 +720,7 @@ def make_handler(
                     return
 
                 # Enforce safety locks on live-send actions at the API boundary too
-                if action in ('drive-live-1', 'inbox-live'):
+                if action in ('drive-live-1', 'inbox-live', 'followup-live'):
                     if pause_file.exists():
                         self._send_json(HTTPStatus.CONFLICT, {'ok': False, 'error': 'Kill switch PAUSE_AUTOMATION is active.'})
                         return
@@ -683,19 +729,190 @@ def make_handler(
                     if cd_active:
                         self._send_json(HTTPStatus.CONFLICT, {'ok': False, 'error': f'Cooldown active: {cd_msg}'})
                         return
-                    if action == 'drive-live-1':
+                    if action in ('drive-live-1', 'followup-live'):
+                        specs = warehouse_specs.load_specs(root)
+                        cap = int(specs.get('daily_cap') or DEFAULT_DAILY_CAP)
                         rows = alibaba_agent.load_csv(root / 'suppliers_shortlist.csv')
                         sent_today = warehouse_jobs.count_sent_on_day(rows, datetime.date.today().isoformat())
-                        if sent_today >= DEFAULT_DAILY_CAP:
+                        if sent_today >= cap:
                             self._send_json(
                                 HTTPStatus.CONFLICT,
-                                {'ok': False, 'error': f'Daily cap reached ({sent_today}/{DEFAULT_DAILY_CAP}).'},
+                                {'ok': False, 'error': f'Daily cap reached ({sent_today}/{cap}).'},
                             )
                             return
 
                 started, msg = action_runner.start(action)
                 code = HTTPStatus.ACCEPTED if started else HTTPStatus.CONFLICT
                 self._send_json(code, {'ok': started, 'message': msg})
+                return
+
+            if path == '/api/specs':
+                try:
+                    updated = warehouse_specs.save_specs(body, base_dir=root, sync_template=True)
+                    self._send_json(HTTPStatus.OK, {'ok': True, 'message': 'Project specs & daily cap saved (rfq_template.txt synced).', 'specs': updated})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': str(exc)})
+                return
+
+            if path == '/api/upload/drawing':
+                filename = Path(str(body.get('filename') or '')).name
+                b64 = str(body.get('content_base64') or '')
+                ok, err = warehouse_specs.validate_drawing_filename(filename)
+                if not ok:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': err})
+                    return
+                try:
+                    raw_bytes = base64.b64decode(b64, validate=True)
+                    if not raw_bytes or len(raw_bytes) > 15 * 1024 * 1024:
+                        raise ValueError('Drawing file must be non-empty and <= 15 MB.')
+                    safe_name = re.sub(r'[^A-Za-z0-9._\-]', '_', filename)
+                    dest = root / 'assets' / safe_name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(raw_bytes)
+                    updated = warehouse_specs.save_specs({'drawing_file': f'assets/{safe_name}'}, base_dir=root, sync_template=False)
+                    self._send_json(HTTPStatus.OK, {'ok': True, 'message': f'Uploaded active drawing: assets/{safe_name}', 'specs': updated})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': str(exc)})
+                return
+
+            if path == '/api/quote/parse':
+                company = str(body.get('company') or '').strip()
+                filename = Path(str(body.get('filename') or '')).name
+                b64 = str(body.get('content_base64') or '')
+                ext = Path(filename).suffix.lower()
+                if ext not in ('.pdf', '.xlsx', '.xlsm', '.csv', '.txt'):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'Upload a .pdf, .xlsx, .csv, or .txt supplier quote.'})
+                    return
+                if not company:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'Select the supplier company for this quote.'})
+                    return
+                try:
+                    raw_bytes = base64.b64decode(b64, validate=True)
+                    safe_co = re.sub(r'[^A-Za-z0-9._\-]', '_', company)[:48] or 'supplier'
+                    safe_fn = re.sub(r'[^A-Za-z0-9._\-]', '_', filename)
+                    dest = data_dir / 'quotes' / safe_co / safe_fn
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(raw_bytes)
+                    specs = warehouse_specs.load_specs(root)
+                    parsed_q = warehouse_quotes.parse_quote_file(dest, company=company, specs=specs, use_llm=bool(body.get('use_llm', True)))
+                    csv_path = root / 'suppliers_shortlist.csv'
+                    rows = alibaba_agent.load_csv(csv_path)
+                    merged_ok = False
+                    for r in rows:
+                        if (r.get('Company_Name') or '').strip().lower() == company.lower():
+                            if parsed_q['fields']:
+                                alibaba_agent.merge_quote_into_row(r, parsed_q['fields'])
+                            if parsed_q['red_flags']:
+                                prev = (r.get('Notes') or '').strip()
+                                flag_note = 'Flags: ' + '; '.join(parsed_q['red_flags'])
+                                r['Notes'] = f'{prev} | {flag_note}' if prev else flag_note
+                            merged_ok = True
+                            break
+                    if merged_ok:
+                        alibaba_agent.save_csv(csv_path, rows)
+                    self._send_json(HTTPStatus.OK, {
+                        'ok': True,
+                        'message': f'Parsed {safe_fn} for {company} ({len(parsed_q["fields"])} fields extracted, {len(parsed_q["red_flags"])} flags).',
+                        'parsed': parsed_q,
+                        'csv_updated': merged_ok,
+                    })
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': str(exc)})
+                return
+
+            if path == '/api/action/switch-account':
+                try:
+                    data_dir.mkdir(parents=True, exist_ok=True)
+                    pause_file.write_text('paused for account switch\n', encoding='utf-8')
+                    # Close ONLY dedicated Alibaba Chrome :9225 (never personal Chrome or Freight :9223)
+                    if sys.platform == 'win32':
+                        subprocess.run(
+                            [
+                                'powershell', '-NoProfile', '-Command',
+                                "$p = Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -match '--remote-debugging-port=9225' }; foreach ($x in $p) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }",
+                            ],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=8,
+                        )
+                    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+                    local_app = os.environ.get('LOCALAPPDATA') or str(Path.home())
+                    new_profile = Path(local_app) / 'hermes' / 'cache' / f'chrome-alibaba-acct-{stamp}'
+                    new_profile.mkdir(parents=True, exist_ok=True)
+
+                    # Update ALIBABA_CHROME_PROFILE inside local .env cleanly
+                    env_file = root / '.env'
+                    lines = env_file.read_text(encoding='utf-8').splitlines() if env_file.exists() else []
+                    new_lines = []
+                    replaced = False
+                    for ln in lines:
+                        if ln.strip().startswith('ALIBABA_CHROME_PROFILE='):
+                            new_lines.append(f'ALIBABA_CHROME_PROFILE={new_profile}')
+                            replaced = True
+                        else:
+                            new_lines.append(ln)
+                    if not replaced:
+                        new_lines.append(f'ALIBABA_CHROME_PROFILE={new_profile}')
+                    env_file.write_text('\n'.join(new_lines).rstrip() + '\n', encoding='utf-8')
+                    os.environ['ALIBABA_CHROME_PROFILE'] = str(new_profile)
+
+                    # Launch fresh blank Chrome :9225 at Alibaba login
+                    chrome = alibaba_agent.find_chrome_exe()
+                    bridge_url, _ = warehouse_proxy.ensure_proxy_bridge_running(base_dir=root)
+                    cmd = alibaba_agent._build_chrome_launch_cmd(
+                        chrome, new_profile, cdp_port, 'https://login.alibaba.com/', proxy_bridge_url=bridge_url,
+                    )
+                    alibaba_agent._spawn_detached_chrome(cmd)
+                    self._send_json(HTTPStatus.OK, {
+                        'ok': True,
+                        'profile_dir': str(new_profile),
+                        'message': f'Paused sends & opened fresh Chrome :9225 ({new_profile.name}). Sign in manually, then click Verify & Activate.',
+                    })
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {'ok': False, 'error': str(exc)})
+                return
+
+            if path == '/api/action/activate-account':
+                try:
+                    # Verify BOTH dashboard and Message Center are logged in & unrestricted before unlocking
+                    tab = alibaba_agent.get_active_tab(cdp_port)
+                    async def _verify_both():
+                        async with alibaba_agent.CDPSession(tab['webSocketDebuggerUrl']) as cdp:
+                            await cdp.goto('https://i.alibaba.com/', wait_s=4.0)
+                            u1 = str(await cdp.eval_js('location.href') or '')
+                            if warehouse_safety.is_account_restricted_url(u1):
+                                return False, f'Account restricted on dashboard ({u1})'
+                            if alibaba_agent.is_login_url(u1):
+                                return False, 'Still on Alibaba login page — sign in inside Chrome :9225 first.'
+                            await cdp.goto(alibaba_agent.MESSENGER_URL, wait_s=4.5)
+                            u2 = str(await cdp.eval_js('location.href') or '')
+                            if warehouse_safety.is_account_restricted_url(u2):
+                                return False, f'Account restricted on Message Center ({u2})'
+                            if alibaba_agent.is_login_url(u2):
+                                return False, 'Message Center still requires sign-in.'
+                            return True, 'Verified clean Alibaba dashboard + Message Center!'
+
+                    ok, msg = asyncio.run(_verify_both())
+                    if not ok:
+                        self._send_json(HTTPStatus.CONFLICT, {'ok': False, 'error': msg})
+                        return
+                    wstate = warehouse_state.load_state(state_path)
+                    warehouse_state.clear_cooldown_safe(wstate, force=True)
+                    warehouse_state.save_state(wstate, state_path)
+                    if pause_file.exists():
+                        pause_file.unlink()
+                    self._send_json(HTTPStatus.OK, {'ok': True, 'message': f'{msg} Cleared old locks & resumed automation.'})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {'ok': False, 'error': f'Verification failed: {exc}'})
+                return
+
+            if path == '/api/telegram/test':
+                ok, detail = warehouse_telegram.send_message(
+                    'Warehouse Agent test alert: Telegram Bot is connected and ready!',
+                    base_dir=root,
+                )
+                if ok:
+                    self._send_json(HTTPStatus.OK, {'ok': True, 'message': 'Sent test message to Telegram!'})
+                else:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': f'Telegram send failed: {detail}'})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'Unknown endpoint'})
@@ -709,6 +926,7 @@ def create_server(
     base_dir: Path = BASE_DIR,
     hermes_profile_dir: Path | None = None,
     cdp_port: int = alibaba_agent.DEFAULT_PORT,
+    runner: ActionRunner | None = None,
 ) -> ThreadingHTTPServer:
     if host not in ALLOWED_HOSTS:
         raise ValueError(f'Refusing to bind non-loopback host "{host}". Use 127.0.0.1.')
@@ -716,6 +934,7 @@ def create_server(
         base_dir=base_dir,
         hermes_profile_dir=hermes_profile_dir,
         cdp_port=cdp_port,
+        runner=runner,
     )
     return ThreadingHTTPServer((host, port), handler)
 

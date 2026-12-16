@@ -15,6 +15,23 @@ Back to runbook: [[Warehouse Agent - How It Works]] · Live pipeline: [[nauhang_
 
 ---
 
+## 2026-12-16 (12:21 PM) — Live Unpaused Production Run (`c752d68`)
+
+> [!success] Unpaused Production Cycle: 3/3 Live Qwen RFQs Sent · Trading Guard Fired Live · Zero Errors
+> Removed `data/PAUSE_AUTOMATION` and ran the exact production schedule commands (`watch --send` + `drive --send` using `project_specs.json` defaults: `15/day`, `batch=3`, `30s` delay).
+
+- **Live Inbox Check (`12:21:03`):** `Scanned=2, QuotesUpdated=0, RepliesSent=0, status=ok` (all active threads already answered).
+- **Trading-Company Send-Time Guard Verified Live:** Auto-skipped legacy row `#33 Shanxi Hongbo Trading Co., Ltd.` (`Skipped (Unqualified)` — factory-direct only).
+- **3/3 Live Personalized Qwen RFQs Sent (`12:21:23` → `12:23:28`, 0 fallbacks):**
+  1. `#24 Shandong Jigu Steel Structure Co., Ltd.` (`1,395 chars, qwen-personalized`, `warehouse_drawing.png` DOM-verified → **Sent**)
+  2. `#45 Hebei Zhaopeng Steel Structure Co., Ltd.` (`1,496 chars, qwen-personalized`, `warehouse_drawing.png` DOM-verified → **Sent**)
+  3. `#26 Shandong Mingde Steel Structure Co., Ltd.` (`1,527 chars, qwen-personalized`, `warehouse_drawing.png` DOM-verified → **Sent**)
+- **Post-Cycle State (`watchdog_status.json`):** `cdp_online=True`, `paused=False`, `Sent today = 5/15`, `Total Sent = 18`, `Pending = 4` (auto-harvest will trigger automatically at the `13:00` Hermes cron), `needs_human = 0`.
+- **Active Background Schedule (Hermes Ticker Alive):**
+  - `12:30` Health Watchdog · `12:40` Inbox Auto-Reply · `13:00` Autopilot (auto-harvest + next 3 RFQs) · `18:30` Harness² Optimizer · `19:00` Daily Learning Digest.
+
+---
+
 ## 2026-12-16 — Full Continuous Live Verification Run (Pre-EXE Rebuild)
 
 > [!success] End-to-End Live Test Result: ALL 3 LOOPS VERIFIED LIVE

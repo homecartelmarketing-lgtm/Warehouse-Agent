@@ -103,7 +103,8 @@ def load_qwen_credentials(env_path: Path | None = None) -> tuple[str, str]:
         if p.exists():
             parsed = _parse_dotenv(p)
             for k, v in parsed.items():
-                file_vals.setdefault(k, v)
+                if v and not file_vals.get(k):
+                    file_vals[k] = v
 
     api_key = (
         os.environ.get("ALIBABA_TOKEN_PLAN_API_KEY")

@@ -350,22 +350,23 @@ async def run_check_login(args) -> int:
                 print('[LOGIN REQUIRED] Dedicated Chrome :9225 is NOT signed in to Alibaba yet.')
                 print('Sign in inside the Chrome :9225 window that opened (NOT your regular Chrome), then retry.')
                 return 2
-            if reason in ('alibaba_login_messenger', 'alibaba_login_reply'):
-                await cdp.goto(MESSENGER_URL, wait_s=4.5)
-                msg_url = str(await cdp.eval_js('location.href') or '')
-                if warehouse_safety.is_account_restricted_url(msg_url):
-                    _handle_url_gate(state, msg_url, login_reason='alibaba_login_messenger', context='Message Center')
-                    return 3
-                if is_login_url(msg_url):
-                    print('[LOGIN REQUIRED] Alibaba Message Center still requires login in Chrome :9225.')
-                    return 2
+            # Always verify Message Center too — restricted Alibaba accounts still load i.alibaba.com
+            # but redirect message.alibaba.com to disable_account_appeal.htm.
+            await cdp.goto(MESSENGER_URL, wait_s=4.5)
+            msg_url = str(await cdp.eval_js('location.href') or '')
+            if warehouse_safety.is_account_restricted_url(msg_url):
+                _handle_url_gate(state, msg_url, login_reason='alibaba_login_messenger', context='Message Center')
+                return 3
+            if is_login_url(msg_url):
+                print('[LOGIN REQUIRED] Alibaba Message Center still requires login in Chrome :9225.')
+                return 2
         if reason.startswith('alibaba_login'):
             state['pause_until'] = 0.0
             state['pause_reason'] = ''
             warehouse_state.save_state(state)
-            print(f'[OK] Alibaba login verified on Chrome :9225 (cleared stale cooldown: {reason}).')
+            print(f'[OK] Alibaba dashboard + Message Center verified on Chrome :9225 (cleared stale cooldown: {reason}).')
         else:
-            print('[OK] Alibaba login verified on Chrome :9225.')
+            print('[OK] Alibaba dashboard + Message Center verified on Chrome :9225.')
         return 0
 
 

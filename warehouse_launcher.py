@@ -25,9 +25,11 @@ from pathlib import Path
 
 import alibaba_agent
 import warehouse_jobs
+import warehouse_llm
 import warehouse_paths
 import warehouse_proxy
 import warehouse_scheduler
+import warehouse_specs
 import warehouse_telegram
 import warehouse_ui
 
@@ -103,12 +105,30 @@ def main(argv: list[str] | None = None) -> int:
     scheduler: warehouse_scheduler.BuiltInScheduler | None = None
     if not opts.no_scheduler:
         hermes_alive = warehouse_scheduler.is_hermes_ticker_alive()
-        if hermes_alive and not opts.force_scheduler:
+        # Frozen portable WarehouseAgent.exe runs its own self-contained folder; only defer to Hermes
+        # when running from source inside a Hermes-managed workspace (or unless --force-scheduler).
+        if hermes_alive and not warehouse_paths.is_frozen() and not opts.force_scheduler:
             print('[Scheduler] Hermes cron ticker is active on this PC — deferring schedule to Hermes.')
         else:
             scheduler = warehouse_scheduler.BuiltInScheduler(base_dir=app_dir)
             scheduler.start()
-            print('[Scheduler] Built-in warm-up scheduler ACTIVE (Autopilot 9-19h, Inbox every 20m, Watchdog every 15m).')
+            print('[Scheduler] Built-in scheduler ACTIVE (Autopilot 9-19h, Inbox every 20m, Watchdog every 15m).')
+
+    # Print clear preflight diagnostics so missing CSV/drawing/API keys are immediately visible
+    csv_path = app_dir / 'suppliers_shortlist.csv'
+    rows = alibaba_agent.load_csv(csv_path)
+    pending_n = sum(1 for r in rows if (r.get('Outreach_Status') or '').strip().lower() == 'pending')
+    sent_n = sum(1 for r in rows if (r.get('Outreach_Status') or '').strip().lower().startswith('sent'))
+    specs = warehouse_specs.load_specs(app_dir)
+    qwen_key, _ = warehouse_llm.load_qwen_credentials()
+    draw_rel = str(specs.get('drawing_file') or 'assets/warehouse_drawing.png')
+    draw_path = Path(draw_rel) if Path(draw_rel).is_absolute() else (app_dir / draw_rel)
+    if not csv_path.exists():
+        print('[WARN] suppliers_shortlist.csv not found beside WarehouseAgent.exe! Run from inside the WarehouseAgent-Portable folder.')
+    if not draw_path.exists():
+        print(f'[WARN] Drawing file missing: {draw_path}')
+    if not qwen_key:
+        print('[WARN] Qwen API key missing — paste ALIBABA_TOKEN_PLAN_API_KEY in .env beside WarehouseAgent.exe for AI personalization.')
 
     runner = warehouse_ui.ActionRunner(app_dir)
     srv = warehouse_ui.create_server(
@@ -130,6 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     print('============================================================')
     print(f'  Warehouse Agent Running: {actual_url}')
     print(f'  App Folder:              {app_dir}')
+    print(f'  Pipeline CSV:            {len(rows)} rows ({pending_n} Pending, {sent_n} Sent)')
+    print(f'  Daily Cap / Batch:       {specs.get("daily_cap", 15)}/day · batch {specs.get("batch_size", 3)} · {specs.get("delay_seconds", 30)}s delay')
+    print(f'  Qwen AI Key:             {"READY" if qwen_key else "MISSING (edit .env)"}')
+    print(f'  Chrome Profile:          {alibaba_agent.resolve_profile_dir()}')
     print('  Keep this window open (or minimize it) while running.')
     print('  Press Ctrl+C to stop.')
     print('============================================================', flush=True)

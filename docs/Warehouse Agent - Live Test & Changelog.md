@@ -15,6 +15,27 @@ Back to runbook: [[Warehouse Agent - How It Works]] · Live pipeline: [[nauhang_
 
 ---
 
+## 2026-12-17 — `WarehouseAgent.exe` Live Diagnostic & 6 Fixes
+
+> [!success] Rebuilt `WarehouseAgent.exe` + `WarehouseAgent-Portable.zip` (64/64 Pytest Passing)
+> Diagnosed why the portable `.exe` looked stalled or failed when launched directly, fixed 6 root-cause bugs, added 3 regression tests, and verified end-to-end.
+
+### Bugs Caught & Fixed
+1. **False-Positive `check-login` on Restricted Accounts (`alibaba_agent.py`):**
+   - `run_check_login` previously only checked `i.alibaba.com` (which still loads on restricted accounts), returning `[OK]` before `inbox`/`rfq` hit `disable_account_appeal.htm` and triggered a 24h lock. Now ALWAYS verifies BOTH `i.alibaba.com` AND `https://message.alibaba.com/message/messenger.htm#/`.
+2. **Empty `.env` Values Shadowed Fallback Qwen Key (`warehouse_llm.py`):**
+   - Blank `ALIBABA_TOKEN_PLAN_API_KEY=` in portable `.env` shadowed non-empty keys in fallback `.env` files (`file_vals.setdefault(k, v)`). Now ignores blank values during fallback resolution.
+3. **Stray `dist\WarehouseAgent.exe` Outside Portable Folder (`build_exe.py`):**
+   - Removed the stray top-level `dist\WarehouseAgent.exe` after copying into `dist\WarehouseAgent-Portable\WarehouseAgent.exe` so users can never accidentally launch the `.exe` without `suppliers_shortlist.csv`, `assets/warehouse_drawing.png`, and `.env`.
+4. **Built-In Scheduler Startup Silence & Windows `PermissionError` (`warehouse_scheduler.py`):**
+   - Added immediate startup `watchdog` pass (so `last_run_at`, `watchdog_status.json`, and live logs populate within 2 seconds), a 30s background heartbeat thread (prevents the `Built-in` pill flipping to `Stale` during 3-minute Autopilot runs), and thread-safe retry locking on `os.replace()` for Windows.
+5. **Self-Contained Frozen Scheduler & Preflight Banner (`warehouse_launcher.py`):**
+   - Frozen `WarehouseAgent.exe` now always starts its own `BuiltInScheduler` for its portable folder (instead of deferring to a Hermes profile in a different directory) and prints a clear startup preflight summary (CSV rows, daily cap, Qwen key status, Chrome profile path).
+6. **Updated Portable Pipeline Snapshot (`build_exe.py`):**
+   - Repacked `WarehouseAgent-Portable.zip` with the latest `51 rows` (`18 Sent, 4 Pending`) and updated `README_PORTABLE.txt` (`15/day, batch 3, 30s delay`).
+
+---
+
 ## 2026-12-16 (12:21 PM) — Live Unpaused Production Run (`c752d68`)
 
 > [!success] Unpaused Production Cycle: 3/3 Live Qwen RFQs Sent · Trading Guard Fired Live · Zero Errors

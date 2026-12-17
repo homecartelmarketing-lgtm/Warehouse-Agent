@@ -7,7 +7,7 @@ tags:
   - hermes
   - harness2
   - runbook
-updated: 2026-12-16
+updated: 2026-12-17
 status: active
 repo: https://github.com/homecartelmarketing-lgtm/Warehouse-Agent
 ---
@@ -136,7 +136,7 @@ Open via **`WarehouseAgent.exe`** (portable) or **`open_dashboard.bat`** (repo).
 ### Option A — Portable EXE (No Python / No Hermes Needed)
 1. Copy **`dist/WarehouseAgent-Portable.zip`** to the other PC and unzip.
 2. Put your Qwen API key (`ALIBABA_TOKEN_PLAN_API_KEY`) in `.env` beside `WarehouseAgent.exe`.
-3. Double-click **`WarehouseAgent.exe`** → Dashboard opens automatically at `http://127.0.0.1:8787` with the built-in scheduler active.
+3. Double-click **`WarehouseAgent.exe`** from **inside** the unzipped `WarehouseAgent-Portable` folder → console prints preflight status (`Pipeline CSV`, `Daily Cap`, `Qwen AI Key`, `Chrome Profile`), runs an immediate health watchdog pass, starts the built-in scheduler, and opens `http://127.0.0.1:8787`.
 4. Click **Launch Chrome :9225** → sign in to your Google/Alibaba account using **direct PH ISP** (avoid shared residential proxies that trigger GeoIP restrictions).
 5. Ensure **Pause Sends** is OFF and keep Chrome `:9225` + `WarehouseAgent.exe` open.
 

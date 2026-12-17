@@ -37,8 +37,9 @@ UNANG LOGIN SA ALIBABA:
 
 SAFETY RULES (BUILT INTO CODE):
 - Strictly https://*.alibaba.com only (no WhatsApp/WeChat/email).
-- ONLY assets/warehouse_drawing.png may be sent (never reference PDFs).
-- Warm-up capped at 2 RFQs/batch, 5/day max, 45s delay + 24h account restriction lock.
+- ONLY assets/warehouse_drawing.png (or uploaded drawings) may be sent (never reference PDFs).
+- Configurable quota in Dashboard Tab 3 (default: 15/day, batch 3, 30s delay) + 24h account restriction lock.
+- ALWAYS launch WarehouseAgent.exe from INSIDE the unzipped WarehouseAgent-Portable folder!
 """
 
 
@@ -87,6 +88,11 @@ def build() -> int:
     (PORTABLE_DIR / 'data').mkdir(parents=True, exist_ok=True)
 
     shutil.copy2(exe_path, PORTABLE_DIR / 'WarehouseAgent.exe')
+    # Remove stray top-level dist/WarehouseAgent.exe so users always launch from WarehouseAgent-Portable/
+    try:
+        exe_path.unlink()
+    except OSError:
+        pass
     shutil.copy2(ROOT / '.env.example', PORTABLE_DIR / '.env.example')
     # Create a clean blank .env (NEVER copy local secrets into portable bundle)
     shutil.copy2(ROOT / '.env.example', PORTABLE_DIR / '.env')
@@ -113,7 +119,7 @@ def build() -> int:
             if file_path.is_file():
                 zf.write(file_path, arcname)
 
-    size_mb = exe_path.stat().st_size / (1024 * 1024)
+    size_mb = (PORTABLE_DIR / 'WarehouseAgent.exe').stat().st_size / (1024 * 1024)
     zip_mb = ZIP_PATH.stat().st_size / (1024 * 1024)
     print(f'[OK] Built {PORTABLE_DIR / "WarehouseAgent.exe"} ({size_mb:.1f} MB)')
     print(f'[OK] Packaged {ZIP_PATH} ({zip_mb:.1f} MB)')

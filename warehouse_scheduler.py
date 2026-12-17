@@ -100,7 +100,9 @@ class BuiltInScheduler:
         self._executor = executor or self._default_execute
         self._stop_event = threading.Event()
         self._run_lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._hb_thread: threading.Thread | None = None
 
         now = datetime.datetime.now().astimezone()
         self._jobs: list[dict[str, Any]] = []
@@ -169,9 +171,19 @@ class BuiltInScheduler:
             ],
         }
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(payload, indent=2), encoding='utf-8')
-        os.replace(tmp, self.state_path)
+        text = json.dumps(payload, indent=2)
+        with self._write_lock:
+            tmp = self.state_path.with_suffix('.tmp')
+            tmp.write_text(text, encoding='utf-8')
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, self.state_path)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        self.state_path.write_text(text, encoding='utf-8')
+                    else:
+                        time.sleep(0.03)
 
     def tick(self, now: datetime.datetime | None = None) -> list[str]:
         """Run any due jobs at `now` and update `data/scheduler_jobs.json`."""
@@ -202,13 +214,35 @@ class BuiltInScheduler:
         self.write_snapshot(current)
         return ran
 
-    def start(self) -> None:
+    def start(self, *, run_initial_watchdog: bool = True) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
         self.write_snapshot()
 
+        def _hb_loop():
+            # Keep scheduler_jobs.json heartbeat fresh even while a multi-minute Autopilot job runs
+            while not self._stop_event.wait(30.0):
+                try:
+                    self.write_snapshot()
+                except Exception:
+                    pass
+
         def _loop():
+            if run_initial_watchdog:
+                try:
+                    wd = next((j for j in self._jobs if j['name'] == 'warehouse-health-watchdog'), None)
+                    if wd is not None:
+                        with self._run_lock:
+                            rc, detail = self._executor(wd)
+                        finished = datetime.datetime.now().astimezone()
+                        wd['last_run_at'] = finished.isoformat(timespec='seconds')
+                        wd['last_status'] = 'ok' if rc == 0 else 'error'
+                        wd['last_error'] = None if rc == 0 else (detail or f'Exit code {rc}')
+                        wd['failure_streak'] = 0 if rc == 0 else int(wd.get('failure_streak') or 0) + 1
+                        self.write_snapshot(finished)
+                except Exception:
+                    pass
             while not self._stop_event.is_set():
                 try:
                     self.tick()
@@ -216,6 +250,8 @@ class BuiltInScheduler:
                     pass
                 self._stop_event.wait(self.poll_seconds)
 
+        self._hb_thread = threading.Thread(target=_hb_loop, name='warehouse-builtin-heartbeat', daemon=True)
+        self._hb_thread.start()
         self._thread = threading.Thread(target=_loop, name='warehouse-builtin-scheduler', daemon=True)
         self._thread.start()
 
@@ -223,3 +259,5 @@ class BuiltInScheduler:
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        if self._hb_thread and self._hb_thread.is_alive():
+            self._hb_thread.join(timeout=1.0)
